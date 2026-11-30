@@ -354,8 +354,36 @@ function renderWeek(){
         <div class="wbig"><span class="n">${mine.p.toFixed(1)}%</span><small>מקום ${rank} מתוך ${eff.length} · נשארו בחוץ <span class="n">${f1(mine.gap)}</span> נק' בשבוע${best.t.rid !== rid ? `, אצל ${esc(best.t.name)} <span class="n">${f1(best.gap)}</span>` : ""}</small></div>
         <div class="wdots"><div class="ax"><span class="n">${lo2}%</span><span class="n">100%</span></div>${eff.map(e => `<div class="wdr${e.t.rid === rid ? " me" : ""}"><span class="nm">${esc(e.t.name)}</span><span class="tr"><i style="right:${sc(e.p).toFixed(1)}%"></i></span><span class="n">${e.p.toFixed(1)}%</span></div>`).join("")}</div>
         ${perWk.length ? `<div class="wwk"><small>אצלך לפי שבוע${perWk.length > 8 ? " · 8 האחרונים" : ""}</small><div>${perWk.slice(-8).map(r => `<span class="${r.p >= 95 ? "hi" : r.p < 90 ? "lo" : ""}"><small>${r.w}</small><b class="n">${Math.round(r.p)}%</b></span>`).join("")}</div></div>` : ""}
-        <div class="note">המקסימום הוא של Sleeper: המשחק הכי טוב של כל שחקן בהרכב הכי טוב, בדיעבד. הפער כולל נעילה מוקדמת או מאוחרת וגם מי שישב בספסל.</div></section>`);
+        <div class="note">המקסימום של Sleeper הוא המשחק הכי טוב של כל אחד מ-9 הפותחים בסוף השבוע, בדיעבד. הספסל לא נכלל, אז כל הפער הוא עיתוי הנעילות. הפירוק בהמשך העמוד.</div></section>`);
     } else html.push(`<section class="blk s4 weff" data-pt="season"><div class="bh"><h2>ניצול הנעילות</h2></div><p class="mut">Sleeper עוד לא סגר שבוע. מתמלא אחרי השבוע הראשון.</p></section>`);
+    // ---- where the points went (30.11.2026, Nati: "כן, לבנות"): every point between Sleeper's points and its max_points.
+    // max_points = each final starter's best game (checked on 30 team-weeks), so the gap has three parts: a lock with a
+    // better game after it, a higher score that passed without a lock, and a slot Sleeper counted lower than his locked or
+    // last game (week 3: Sabonis counted 0, most likely put in after his last game) ----
+    const LS = lockLoss(L), nW = new Set(LS.map(r => r.w)).size;
+    if (LS.length && nW) {
+      const sum = id => { const rs = LS.filter(r => r.rid === id); return {early: rs.reduce((a, r) => a + r.early, 0) / nW, late: rs.reduce((a, r) => a + r.late, 0) / nW, zero: rs.reduce((a, r) => a + r.zero, 0) / nW}; };
+      const tms = Mo.teams.map(t => ({t, ...sum(t.rid)})).map(o => ({...o, tot: o.early + o.late + o.zero})).sort((a, b) => a.tot - b.tot);
+      const me2 = tms.find(o => o.t.rid === rid), top = tms[0], mxT = Math.max(1, ...tms.map(o => o.tot));
+      const seg = (v, cls) => v > 0.05 ? `<i class="${cls}" style="width:${(v / mxT * 100).toFixed(2)}%"></i>` : "";
+      const lateShare = o => o.tot ? o.late / o.tot : 0;
+      const insight = me2 && top && top.t.rid !== rid
+        ? (lateShare(me2) > 0.5 && lateShare(top) < 0.5 ? `אצלך <b>${Math.round(lateShare(me2) * 100)}%</b> מהפער הוא ציונים גבוהים שעברו בלי נעילה. אצל ${esc(top.t.name)}, שמפסיד הכי מעט, רוב הפער הוא נעילה מוקדמת: הוא נועל מהר ולא נותן לציון טוב לברוח.`
+          : `${esc(top.t.name)} מפסיד הכי מעט: <span class="n">${f1(top.tot)}</span> נק' בשבוע, מול <span class="n">${f1(me2.tot)}</span> אצלך.`)
+        : me2 ? `אתה מפסיד הכי מעט בליגה: <span class="n">${f1(me2.tot)}</span> נק' בשבוע.` : "";
+      const myMiss = LS.filter(r => r.rid === rid).flatMap(r => r.miss).sort((a, b) => b.loss - a.loss).slice(0, 6);
+      const dd = d => `${WD[dObj(d).getUTCDay()]}' ${dObj(d).getUTCDate()}.${dObj(d).getUTCMonth() + 1}`;
+      const missTxt = m => m.kind === "early" ? `נעול על <span class="n">${f1(m.c)}</span> ב-${dd(m.cd)}, ואחר כך <span class="n">${f1(m.best)}</span> ב-${dd(m.bd)}`
+        : m.kind === "zero" ? `נספר <span class="n">${f1(m.c)}</span>, והמשחק הכי טוב שלו היה <span class="n">${f1(m.best)}</span>`
+        : `<span class="n">${f1(m.best)}</span> ב-${dd(m.bd)} עבר בלי נעילה, ונספר <span class="n">${f1(m.c)}</span>${m.locked ? ` (נעול ב-${dd(m.cd)})` : ""}`;
+      html.push(`<section class="blk s12 wloss" data-pt="season" aria-label="איפה הלכו הנקודות"><div class="bh"><h2>איפה הלכו הנקודות</h2><span class="meta">כל נקודה בין מה שנספר למקסימום, ממוצע לשבוע · ${nW === 1 ? "שבוע אחד" : `${nW} שבועות`}</span></div>
+        ${me2 ? `<div class="wlk3"><div class="e"><small>נעלת, ואחר כך בא משחק טוב יותר</small><span class="n">${f1(me2.early)}</span></div><div class="l"><small>ציון גבוה עבר בלי נעילה</small><span class="n">${f1(me2.late)}</span></div><div class="z"><small>משבצת שנספרה פחות</small><span class="n">${f1(me2.zero)}</span></div><div class="t"><small>סה"כ בשבוע</small><span class="n">${f1(me2.tot)}</span></div></div>` : ""}
+        ${insight ? `<p class="wins">${insight}</p>` : ""}
+        <div class="wlcols"><div><h3>כל הקבוצות</h3>${tms.map(o => `<div class="wtr${o.t.rid === rid ? " me" : ""}"><span class="nm">${esc(o.t.name)}</span><span class="st">${seg(o.early, "e")}${seg(o.late, "l")}${seg(o.zero, "z")}</span><span class="n">${f1(o.tot)}</span></div>`).join("")}
+          <div class="wlg2"><span><i class="e"></i>נעילה מוקדמת</span><span><i class="l"></i>ציון שעבר</span><span><i class="z"></i>משבצת שנספרה פחות</span></div></div>
+        <div><h3>הפספוסים הגדולים שלך</h3>${myMiss.map(m => `<div class="wmr">${hsI(m.pid, 34)}<div class="tx"><b><bdi>${esc(pOf(m.pid).n)}</bdi> <small>· שבוע ${m.w}</small></b><small>${missTxt(m)}</small></div><span class="n d ${m.kind}">−${f1(m.loss)}</span></div>`).join("") || `<p class="mut">אין פספוסים.</p>`}</div></div>
+        <div class="note">מחושב מהניקוד הרשמי של Sleeper, מהנעילות שלו ומהמשחקים של 9 הפותחים בסוף כל שבוע. "בדיעבד": לא כל נעילה מוקדמת היא טעות, אבל ציון שעבר וחזר נמוך יותר הוא המקום לבדוק את הרף.</div></section>`);
+    }
   }
 
   // ---- 5. where the points go this week: the slots against the opponent, and what each lock kept ----
@@ -380,6 +408,39 @@ function renderWeek(){
   out.innerHTML = html.join("");
   applyPT(out, "week");
   seasonHeader();
+}
+
+// every point between Sleeper's points and its max_points, per closed week and roster (30.11.2026). max_points = each final
+// starter's best game, so: early = locked, then a better game; late = a higher game passed unlocked (or before the locked
+// one); zero = Sleeper counted less than the locked or last game (a slot that came out 0). Uses loadLegPts' starters and
+// starters_games, the stats of HIST.weeks and the schedule's game_id -> date.
+function lockLoss(L){
+  const P = (L && L.legPts) || {}, gid = {}, out = [];
+  (SEA.sch ? SEA.sch.games : []).forEach(g => { if (g.game_id != null) gid[String(g.game_id)] = g.date; });
+  Object.entries(P).forEach(([w, R]) => {
+    const H = HIST.weeks && HIST.weeks[w];
+    if (!H) return;
+    Object.entries(R).forEach(([rid, v]) => {
+      const [pts, mx, st, sg] = v;
+      if (!Array.isArray(st) || !st.length || pts == null) return;
+      let calc = 0, early = 0, late = 0;
+      const miss = [];
+      st.forEach(pid => {
+        const gs = (H[pid] || []).map(g => ({d: g[0], fp: g[1]})).sort((a, b) => a.d.localeCompare(b.d));
+        if (!gs.length) return;
+        const ld = sg && sg[pid] ? gid[String(sg[pid])] : null, c = (ld && gs.find(g => g.d === ld)) || gs[gs.length - 1];
+        const b = gs.reduce((a, g) => g.fp > a.fp ? g : a), loss = b.fp - c.fp;
+        calc += c.fp;
+        if (loss > 0.01) {
+          const kind = b.d > c.d ? "early" : "late";
+          if (kind === "early") early += loss; else late += loss;
+          miss.push({pid, w: +w, kind, best: b.fp, bd: b.d, c: c.fp, cd: c.d, locked: !!(ld && gs.find(g => g.d === ld)), loss});
+        }
+      });
+      out.push({w: +w, rid: +rid, pts, mx, early, late, zero: Math.max(0, calc - pts), miss});
+    });
+  });
+  return out;
 }
 
 // ---------- the lock board and the opponent's locks (in "נעילות והרכב" since 30.11.2026, before that in "השבוע שלי") ----------

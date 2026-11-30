@@ -303,23 +303,23 @@ async function fetchLive(){
 // Sleeper's own week scores (30.11.2026). The public REST matchups serve several versions of a closed week's points: six
 // reads of week 4 within 3 seconds gave 4 versions (250.5, 242.75, 233 for the same team), so the table's "בעד" was off.
 // GraphQL's matchup_legs_raw answers the official ones (weeks 1-5 add up to every roster's fpts to the quarter point) and
-// max_points, the most the roster could have scored (each player's best game in the best lineup, in hindsight).
-// {week: {roster_id: [points, max_points]}}; a closed week is kept in localStorage, one Sleeper hasn't closed yet
+// max_points: the best game of each of the 9 final starters, in hindsight (checked 30.11.2026 on 30 team-weeks: always equal). So the gap is lock timing only, plus a slot Sleeper counted lower than his locked or last game.
+// {week: {roster_id: [points, max_points, starters, starters_games]}}; a closed week is kept in localStorage, one Sleeper hasn't closed yet
 // answers null and is asked again on the next pull.
-const LEGPTS_KEY = "sixpack-legpts";
+const LEGPTS_KEY = "sixpack-legpts2";     // v2 (30.11): with the final starters and their locked games, for the lock-loss breakdown
 async function loadLegPts(lid, weeks){
   let C = {};
   try { C = JSON.parse(localStorage.getItem(LEGPTS_KEY)) || {}; } catch (e) {}
   const L = C[lid] = C[lid] || {};
   await Promise.all(weeks.filter(w => !L[w]).map(async w => {
     try {
-      const q = `{ matchup_legs_raw(league_id: "${lid}", round: ${w}) { roster_id points max_points } }`;
+      const q = `{ matchup_legs_raw(league_id: "${lid}", round: ${w}) { roster_id points max_points starters starters_games } }`;
       const r = await fetch(`https://sleeper.com/graphql?query=${encodeURIComponent(q)}`, {credentials: "omit"});
       const rows = ((await r.json()).data || {}).matchup_legs_raw;
-      if (Array.isArray(rows) && rows.length && rows.every(m => m.points != null)) L[w] = Object.fromEntries(rows.map(m => [m.roster_id, [m.points, m.max_points]]));
+      if (Array.isArray(rows) && rows.length && rows.every(m => m.points != null)) L[w] = Object.fromEntries(rows.map(m => [m.roster_id, [m.points, m.max_points, m.starters || [], m.starters_games || {}]]));
     } catch (e) {}
   }));
-  try { localStorage.setItem(LEGPTS_KEY, JSON.stringify(C)); } catch (e) {}
+  try { localStorage.setItem(LEGPTS_KEY, JSON.stringify(C)); localStorage.removeItem("sixpack-legpts"); } catch (e) {}
   return L;
 }
 
