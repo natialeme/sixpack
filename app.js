@@ -358,8 +358,8 @@ function renderWeek(){
     } else html.push(`<section class="blk s4 weff" data-pt="season"><div class="bh"><h2>ניצול הנעילות</h2></div><p class="mut">Sleeper עוד לא סגר שבוע. מתמלא אחרי השבוע הראשון.</p></section>`);
     // ---- where the points went (30.11.2026, Nati: "כן, לבנות"): every point between Sleeper's points and its max_points.
     // max_points = each final starter's best game (checked on 30 team-weeks), so the gap has three parts: a lock with a
-    // better game after it, a higher score that passed without a lock, and a slot Sleeper counted lower than his locked or
-    // last game (week 3: Sabonis counted 0, most likely put in after his last game) ----
+    // better game after it, a higher score that passed without a lock, and an unlocked player who sat out his team's
+    // last game: Sleeper counts the team's last game, so the slot is 0 (week 3: Sabonis) ----
     const LS = lockLoss(L), nW = new Set(LS.map(r => r.w)).size;
     if (LS.length && nW) {
       const sum = id => { const rs = LS.filter(r => r.rid === id); return {early: rs.reduce((a, r) => a + r.early, 0) / nW, late: rs.reduce((a, r) => a + r.late, 0) / nW, zero: rs.reduce((a, r) => a + r.zero, 0) / nW}; };
@@ -377,10 +377,10 @@ function renderWeek(){
         : m.kind === "zero" ? `נספר <span class="n">${f1(m.c)}</span>, והמשחק הכי טוב שלו היה <span class="n">${f1(m.best)}</span>`
         : `<span class="n">${f1(m.best)}</span> ב-${dd(m.bd)} עבר בלי נעילה, ונספר <span class="n">${f1(m.c)}</span>${m.locked ? ` (נעול ב-${dd(m.cd)})` : ""}`;
       html.push(`<section class="blk s12 wloss" data-pt="season" aria-label="איפה הלכו הנקודות"><div class="bh"><h2>איפה הלכו הנקודות</h2><span class="meta">כל נקודה בין מה שנספר למקסימום, ממוצע לשבוע · ${nW === 1 ? "שבוע אחד" : `${nW} שבועות`}</span></div>
-        ${me2 ? `<div class="wlk3"><div class="e"><small>נעלת, ואחר כך בא משחק טוב יותר</small><span class="n">${f1(me2.early)}</span></div><div class="l"><small>ציון גבוה עבר בלי נעילה</small><span class="n">${f1(me2.late)}</span></div><div class="z"><small>משבצת שנספרה פחות</small><span class="n">${f1(me2.zero)}</span></div><div class="t"><small>סה"כ בשבוע</small><span class="n">${f1(me2.tot)}</span></div></div>` : ""}
+        ${me2 ? `<div class="wlk3"><div class="e"><small>נעלת, ואחר כך בא משחק טוב יותר</small><span class="n">${f1(me2.early)}</span></div><div class="l"><small>ציון גבוה עבר בלי נעילה</small><span class="n">${f1(me2.late)}</span></div><div class="z"><small>נח במשחק האחרון, בלי נעילה</small><span class="n">${f1(me2.zero)}</span></div><div class="t"><small>סה"כ בשבוע</small><span class="n">${f1(me2.tot)}</span></div></div>` : ""}
         ${insight ? `<p class="wins">${insight}</p>` : ""}
         <div class="wlcols"><div><h3>כל הקבוצות</h3>${tms.map(o => `<div class="wtr${o.t.rid === rid ? " me" : ""}"><span class="nm">${esc(o.t.name)}</span><span class="st">${seg(o.early, "e")}${seg(o.late, "l")}${seg(o.zero, "z")}</span><span class="n">${f1(o.tot)}</span></div>`).join("")}
-          <div class="wlg2"><span><i class="e"></i>נעילה מוקדמת</span><span><i class="l"></i>ציון שעבר</span><span><i class="z"></i>משבצת שנספרה פחות</span></div></div>
+          <div class="wlg2"><span><i class="e"></i>נעילה מוקדמת</span><span><i class="l"></i>ציון שעבר</span><span><i class="z"></i>נח במשחק האחרון</span></div></div>
         <div><h3>הפספוסים הגדולים שלך</h3>${myMiss.map(m => `<div class="wmr">${hsI(m.pid, 34)}<div class="tx"><b><bdi>${esc(pOf(m.pid).n)}</bdi> <small>· שבוע ${m.w}</small></b><small>${missTxt(m)}</small></div><span class="n d ${m.kind}">−${f1(m.loss)}</span></div>`).join("") || `<p class="mut">אין פספוסים.</p>`}</div></div>
         <div class="note">מחושב מהניקוד הרשמי של Sleeper, מהנעילות שלו ומהמשחקים של 9 הפותחים בסוף כל שבוע. "בדיעבד": לא כל נעילה מוקדמת היא טעות, אבל ציון שעבר וחזר נמוך יותר הוא המקום לבדוק את הרף.</div></section>`);
     }
@@ -412,7 +412,7 @@ function renderWeek(){
 
 // every point between Sleeper's points and its max_points, per closed week and roster (30.11.2026). max_points = each final
 // starter's best game, so: early = locked, then a better game; late = a higher game passed unlocked (or before the locked
-// one); zero = Sleeper counted less than the locked or last game (a slot that came out 0). Uses loadLegPts' starters and
+// one); zero = unlocked, and he sat out his team's last game: Sleeper counts that game, so the slot is 0. Uses loadLegPts' starters and
 // starters_games, the stats of HIST.weeks and the schedule's game_id -> date.
 function lockLoss(L){
   const P = (L && L.legPts) || {}, gid = {}, out = [];

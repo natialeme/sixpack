@@ -41,9 +41,19 @@ function ilTime(t, withDay = true){
 const phi = z => Math.exp(-z * z / 2) / Math.sqrt(2 * Math.PI);
 function Phi(z){ const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = phi(z) * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); return z > 0 ? 1 - d : d; }
 // V[k] = expected locked score with k games still to come, playing the best stopping rule: lock the latest game if it beats V[k]
-function lockV(m, sd, n = 6, means = []){
-  const V = [0, means.at(-1) ?? m];
-  for (let k = 2; k <= n; k++) { const c = V[k - 1], mu = means.at(-k) ?? m, z = (mu - c) / sd; V.push(mu * Phi(z) + sd * phi(z) + c * (1 - Phi(z))); }
+// Calibrated 30.11.2026 (engine/lock_calibration.py): Sleeper scores an unlocked player by his TEAM's last game, 0 if he
+// sits it out, so each game to come is played with probability q (his share of his team's games, shrunk to 0.9), and
+// the spread is narrowed to LOCK_SD. +0.11 a player-week on 2025 and on 2026 weeks 1-6. Same as lock_v in week_report.py.
+const LOCK_SD = 0.85;
+const playRate = (played, teamGames) => Math.min(1, Math.max(0.5, (0.9 * 10 + played) / (10 + teamGames)));
+// his share of his team's games in the weeks he played at least once (a stretch out injured is the injury status's job)
+function playQ(id, team, Wm){
+  const log = seasonLog(id), seen = new Set(log.map(g => (Wm.dWeek || {})[g[0]]).filter(Boolean)), T = (Wm.tWk || {})[team] || {};
+  return playRate(log.length, [...seen].reduce((a, w) => a + (T[w] || 0), 0));
+}
+function lockV(m, sd, n = 6, means = [], q = 1){
+  const V = [0, q * (means.at(-1) ?? m)];
+  for (let k = 2; k <= n; k++) { const c = V[k - 1], mu = means.at(-k) ?? m, z = (mu - c) / sd; V.push((1 - q) * c + q * (mu * Phi(z) + sd * phi(z) + c * (1 - Phi(z)))); }
   return V;
 }
 // m learns from this season (24.10.2026). Minutes and each stat per minute are blended on their own with every game he
@@ -455,7 +465,10 @@ function weekModel(D){
   D.nextProj.forEach(r => { (pjN[r.player_id] = pjN[r.player_id] || []).push(r.date); });
   const gid = {};          // Sleeper game_id -> date, to read the real locks (loadLegs)
   games.forEach(g => { if (g.game_id != null) gid[String(g.game_id)] = g.date; });
-  return {today, dates, byTeam, st, sl, pj, pjN, gid};
+  // each team's finished games by week, for playQ (30.11.2026)
+  const tWk = {}, dWeek = {};
+  SEA.sch.games.forEach(g => { dWeek[g.date] = g.week; if (ASOF ? g.date < ASOF : (g.status === "complete" || g.date < today)) [g.home.team, g.away.team].forEach(t => { const o = tWk[t] = tWk[t] || {}; o[g.week] = (o[g.week] || 0) + 1; }); });
+  return {today, dates, byTeam, st, sl, pj, pjN, gid, tWk, dWeek};
 }
 
 function pState(id, Wm, mp, week){
@@ -471,7 +484,7 @@ function pState(id, Wm, mp, week){
     const projection = (Wm.pj[id] || []).find(row => row.date === g.date && row.min > 0);
     return projection && !ASOF ? (m + projection.fp) / 2 : m;
   });
-  const V = lockV(m, sd, left.length, means);
+  const V = lockV(m, sd * LOCK_SD, left.length, means, playQ(id, team, Wm));
   const lastTeamGame = g.filter(x => x.done).at(-1);
   const lastFp = lastTeamGame?.fp ?? null;
   let pts = mp && mp.players_points && mp.players_points[id] != null ? mp.players_points[id] : null;
