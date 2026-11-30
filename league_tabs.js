@@ -286,14 +286,41 @@ async function fetchLive(){
     if (lg.status === "in_season" || lg.status === "post_season") week = state.league_season === lg.season ? (state.display_week || state.week) : (lg.settings.last_scored_leg || 0);
     if (lg.status === "complete") week = lg.settings.last_scored_leg || reg;
     const weeks = Array.from({length: Math.min(week, 26)}, (_, i) => i + 1);
-    const matchups = await Promise.all(weeks.map(w => getJSON(`${API}/league/${LIVE_LEAGUE}/matchups/${w}`).catch(() => [])));
+    const [matchups, legPts] = await Promise.all([Promise.all(weeks.map(w => getJSON(`${API}/league/${LIVE_LEAGUE}/matchups/${w}`).catch(() => []))),
+      loadLegPts(LIVE_LEAGUE, weeks)]);
+    // a week Sleeper has closed takes its official points from GraphQL: REST serves several versions of them
+    matchups.forEach((ms, i) => { const P = legPts[i + 1]; if (P) ms.forEach(m => { if (P[m.roster_id]) { m.points = P[m.roster_id][0]; m.max_points = P[m.roster_id][1]; } }); });
     const tx = week ? (await Promise.all([week, week - 1].filter(w => w >= 1).map(w => getJSON(`${API}/league/${LIVE_LEAGUE}/transactions/${w}`).catch(() => [])))).flat() : [];
     const draft = lg.draft_id ? await getJSON(`${API}/draft/${lg.draft_id}`).catch(() => null) : null;
-    LIVE.data = {state, lg, users, rosters, week, reg, matchups, tx, draft};
+    LIVE.data = {state, lg, users, rosters, week, reg, matchups, tx, draft, legPts};
     LIVE.at = Date.now(); LIVE.err = null;
   } catch (e) { LIVE.err = String(e.message || e); }
   LIVE.loading = false;
   if (S.tab === "live") renderLive();
+  if (S.tab === "week" && typeof renderWeek === "function") renderWeek();     // the season charts in "השבוע שלי"
+}
+
+// Sleeper's own week scores (30.11.2026). The public REST matchups serve several versions of a closed week's points: six
+// reads of week 4 within 3 seconds gave 4 versions (250.5, 242.75, 233 for the same team), so the table's "בעד" was off.
+// GraphQL's matchup_legs_raw answers the official ones (weeks 1-5 add up to every roster's fpts to the quarter point) and
+// max_points, the most the roster could have scored (each player's best game in the best lineup, in hindsight).
+// {week: {roster_id: [points, max_points]}}; a closed week is kept in localStorage, one Sleeper hasn't closed yet
+// answers null and is asked again on the next pull.
+const LEGPTS_KEY = "sixpack-legpts";
+async function loadLegPts(lid, weeks){
+  let C = {};
+  try { C = JSON.parse(localStorage.getItem(LEGPTS_KEY)) || {}; } catch (e) {}
+  const L = C[lid] = C[lid] || {};
+  await Promise.all(weeks.filter(w => !L[w]).map(async w => {
+    try {
+      const q = `{ matchup_legs_raw(league_id: "${lid}", round: ${w}) { roster_id points max_points } }`;
+      const r = await fetch(`https://sleeper.com/graphql?query=${encodeURIComponent(q)}`, {credentials: "omit"});
+      const rows = ((await r.json()).data || {}).matchup_legs_raw;
+      if (Array.isArray(rows) && rows.length && rows.every(m => m.points != null)) L[w] = Object.fromEntries(rows.map(m => [m.roster_id, [m.points, m.max_points]]));
+    } catch (e) {}
+  }));
+  try { localStorage.setItem(LEGPTS_KEY, JSON.stringify(C)); } catch (e) {}
+  return L;
 }
 
 function liveModel(L){
@@ -330,7 +357,7 @@ function liveModel(L){
   });
   teams.sort((a, b) => (b.wins - a.wins) || (b.pf - a.pf));
   teams.forEach((t, i) => t.rank = i + 1);
-  return {teams, byRid, pts, opp, done, regDone};
+  return {teams, byRid, pts, opp, res, done, regDone};
 }
 
 const STATUS_TXT = {pre_draft: "לפני הדראפט", drafting: "הדראפט מתקיים עכשיו", in_season: "העונה בעיצומה", post_season: "פלייאוף", complete: "העונה הסתיימה"};
@@ -648,4 +675,4 @@ function feedHtml(L, Mo){
 }
 
 let resizeT;
-window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (S.tab === "league") renderSeason(); if (S.tab === "live" && LIVE.data) renderLive(); }, 200); });
+window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (typeof S === "undefined") return; if (S.tab === "league") renderSeason(); if (S.tab === "live" && LIVE.data) renderLive(); }, 200); });

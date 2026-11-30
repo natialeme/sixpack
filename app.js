@@ -21,7 +21,7 @@ const uAvSrc = (D, uid) => { const u = uOf(D, uid) || {}, m = u.metadata || {}; 
 const uAvI = (D, uid, s) => `<img src="${uAvSrc(D, uid)}" alt="" style="width:${s}px;height:${s}px;border-radius:50%;object-fit:cover;background:#25252b" onerror="this.style.visibility='hidden'">`;
 const nn = v => v == null ? `<span class="dim">·</span>` : f1(v);
 const lastName = n => String(n || "").split(" ").slice(-1)[0];
-const PAGE_T = {archive:"ארכיון דראפט", watch:"מה לשים לב", week: "השבוע שלי", fa: "שוק חופשי", inj: "שחקנים ופציעות", live: "הליגה שלנו", news: "חדשות ועדכונים", draft: "דראפט", teams: "קבוצות", plan: "תכנון", league: "עונה שעברה"};
+const PAGE_T = {archive:"ארכיון דראפט", watch:"נעילות והרכב", week: "השבוע שלי", fa: "שוק חופשי", inj: "שחקנים ופציעות", live: "הליגה שלנו", news: "חדשות ועדכונים", draft: "דראפט", teams: "קבוצות", plan: "תכנון", league: "עונה שעברה"};
 // the colour of a manager: you orange, the others one graphite family told apart by shade
 const GRAPH = ["#8a93a1", "#6d7684", "#a9b0bb", "#5c6470", "#c3c8d0"];
 function mgrCol(D, uid){
@@ -137,13 +137,14 @@ function paintSettings(){
 const PHONE = matchMedia("(max-width:820px)");
 PHONE.addEventListener("change", () => { if (typeof rerenderSeason === "function") rerenderSeason(); });
 const PT = {
-  week: [["now", "עכשיו"], ["board", "הלוח"], ["vs", "מול היריב"]],
+  week: [["now", "השבוע"], ["season", "העונה"]],
+  watch: [["dec", "החלטות"], ["board", "הלוח"], ["vs", "היריב"]],
   fa: [["swap", "החלפות"], ["free", "פנויים"], ["mine", "הסגל שלי"]],
   live: [["mu", "מאצ'אפים"], ["tbl", "טבלה"], ["mv", "מהלכים"]],
   news: [["games", "משחקים"], ["arts", "כתבות"], ["next", "שבוע הבא"]],
   inj: [["mine", "שלך"], ["back", "חוזרים"], ["opp", "הזדמנויות"], ["lg", "בליגה"]],
 };
-const PT_OUT = {week: "xWeek", fa: "xFa", live: "xLive", news: "xNews", inj: "xInj"};
+const PT_OUT = {week: "xWeek", watch: "xWatch", fa: "xFa", live: "xLive", news: "xNews", inj: "xInj"};
 // ?tab=fa&pt=free opens a sub-tab directly (for links and for the QA captures)
 let qPt = new URLSearchParams(location.search).get("pt");
 function ptOf(t){
@@ -209,7 +210,12 @@ function toggleOppLock(id, date){
   save(); refreshAlerts(); rerenderSeason();
 }
 
-// ---------- "השבוע שלי" ----------
+// ---------- "השבוע שלי" (30.11.2026): a summary with charts, not a second copy of the other tabs ----------
+// Nati: "בשבוע שלי עדיף שיהיה סיכומים גרפים ... להוריד כפיליות בטאבים". The lock board and the opponent's locks moved to
+// "נעילות והרכב" (lockBoardHtml), tonight's games stay in "חדשות", the swaps in the market, the injuries in their tab.
+// Here: the score and the race by day, one line per tab with what waits there, the season week by week from Sleeper's
+// official points and max_points (loadLegPts in league_tabs.js), how much of the possible the locks kept, and where this
+// week's points go.
 function renderWeek(){
   const out = $("xWeek");
   startSeasonTimer();
@@ -218,15 +224,14 @@ function renderWeek(){
   if (!X || !X.myR) { out.innerHTML = `<section class="blk s12"><p class="mut">לא מצאתי את הקבוצה שלך בליגה הזאת.</p></section>`; return; }
   const {D, Wm, me, op, oppR, myR, plan} = X;
   SEA.win = op ? winP(me, op) : null;
-  const all = [...me.st.filter(Boolean), ...me.bench];
-  const oppAll = op ? [...op.st.filter(Boolean), ...op.bench] : [];
-  const stIds = new Set(me.st.filter(Boolean).map(x => x.id)), insIds = new Set(plan.ins.map(x => x.id)), outIds = new Set(plan.outs.map(x => x.id));
+  if (!LIVE.data && !LIVE.loading && !LIVE.err) fetchLive();
   const today = Wm.today, dates = Wm.dates;
   const countedOn = x => x ? (x.locked ? x.lockedOn : x.lastDate) : null;
+  const sgn = v => `${v >= 0 ? "+" : "−"}${f1(Math.abs(v))}`;
   const html = [ptabsHtml("week")];
-  let phPts = "";
+  const st = me.st.filter(Boolean);
 
-  // ---- the match: before the first game the big number is the projection (0.0 says nothing), after it what counts now ----
+  // ---- 1. the match, with the race by day ----
   if (op) {
     const pw = SEA.win, live = [...me.st, ...op.st].some(x => x && x.g.some(g => g.live));
     const started = [...me.st, ...op.st].some(x => x && x.played.length);
@@ -235,21 +240,34 @@ function renderWeek(){
         <div class="lth">${mine ? uAvI(D, uid, 60) : ""}<div><b>${esc(tName(D, uid))}</b><small>${mine ? "אתה · " : ""}${recOf(R)} · מקום ${rankOf(D, R.roster_id)}</small></div>${mine ? "" : uAvI(D, uid, 60)}</div>
         <div class="lbig n${started ? "" : " model"}" title="${started ? "הנעולים בלבד, כמו התוצאה ב-Sleeper" : "צפי לסוף השבוע"}">${f1(started ? T.cur : T.exp)}</div>
         <div class="ldots">${dots(T)}<small>נעול ${T.nLocked} מתוך ${SLOTS.length}${started ? ` · אם נגמר עכשיו <span class="n">${f1(T.prov)}</span>` : ""}</small></div></div>`;
-    const dayCell = (T, d) => {
-      const pts = T.st.filter(x => x && countedOn(x) === d).reduce((a, x) => a + (x.pts || 0), 0);
-      if (d >= today) { const n = T.st.filter(x => x && !x.locked && x.g.some(g => g.date === d && !g.done)).length;
-        if (n) return `<td class="gm${d === today ? " td" : ""}">${pts ? `<span class="n">${f1(pts)}</span> · ` : ""}${n} משחקים</td>`; }
-      return `<td class="${pts ? "n" : "z"}${d === today ? " td" : ""}">${pts ? f1(pts) : "·"}</td>`;
-    };
-    const qrow = (T, uid) => `<tr><td><span class="tn"><i style="background:${uid === MY_USER_ID ? "var(--me)" : "var(--op)"}"></i>${esc(tName(D, uid))}</span></td>${dates.map(d => dayCell(T, d)).join("")}<td class="n tot">${f1(T.prov)}</td></tr>`;
     const gap = me.exp - op.exp;
+    // the race: what counts now, summed by the day of the game it counts from; then a dashed line to the projection
+    const cum = T => { let s = 0; return dates.map(d => (s += T.st.filter(x => x && countedOn(x) === d).reduce((a, x) => a + (x.pts || 0), 0))); };
+    const n = dates.length, nDone = dates.filter(d => d <= today).length, VW = PHONE.matches ? 420 : 900;
+    const cm = cum(me), co = cum(op), top = Math.max(me.exp, op.exp, cm[n - 1] || 0, co[n - 1] || 0, 1) * 1.1;
+    const x = i => n < 2 ? VW / 2 : VW - 64 - i * ((VW - 150) / (n - 1)), y = v => 150 - v / top * 136;
+    const step = top > 240 ? 100 : 50, ticks = Array.from({length: Math.floor(top / step) + 1}, (_, k) => k * step);
+    // the two end labels: pushed apart when they would sit on each other
+    const endV = (c, T) => started && nDone >= n ? c[n - 1] : T.exp, em = endV(cm, me), eo = endV(co, op);
+    const off = Math.abs(y(em) - y(eo)) < 20 ? (20 - Math.abs(y(em) - y(eo))) / 2 : 0, offOf = mine => (mine === (em >= eo) ? -off : off);
+    const line = (c, T, cls) => {
+      const k = started ? nDone : 0, pts = c.slice(0, k).map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+      const end = k ? [x(k - 1), y(c[k - 1])] : [x(0) + 26, y(0)];
+      const fin = k < n ? `<polyline points="${end[0].toFixed(1)},${end[1].toFixed(1)} ${x(n - 1).toFixed(1)},${y(T.exp).toFixed(1)}" class="dash"/>` : "";
+      const v = k < n ? T.exp : c[n - 1];
+      return `<g class="${cls}">${pts.length > 1 ? `<polyline points="${pts.join(" ")}"/>` : ""}${fin}${c.slice(0, k).map((v2, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(v2).toFixed(1)}" r="3.5"><title>${esc(tName(D, T.uid))} · ${dLbl(dates[i])} · ${f1(v2)}</title></circle>`).join("")}<circle class="end" cx="${x(n - 1).toFixed(1)}" cy="${y(v).toFixed(1)}" r="5"/><text x="${(x(n - 1) - 10).toFixed(1)}" y="${(y(v) + 4 + offOf(cls === "me")).toFixed(1)}" text-anchor="end">${f1(v)}</text></g>`;
+    };
+    const race = `<svg class="wrace" viewBox="0 0 ${VW} 178" role="img" aria-label="המרוץ לפי ימים">
+      ${ticks.map(t => `<line x1="40" x2="${VW - 44}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}"/><text class="ax" x="${VW - 4}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end">${t}</text>`).join("")}
+      ${dates.map((d, i) => `<text class="day${d === today ? " td" : ""}" x="${x(i).toFixed(1)}" y="174" text-anchor="middle">${WD[dObj(d).getUTCDay()]}' ${dObj(d).getUTCDate()}</text>`).join("")}
+      ${line(co, op, "op")}${line(cm, me, "me")}</svg>`;
     html.push(`<section class="blk lm dk-only" aria-label="המאץ'"><div class="bh"><h2>המאץ'</h2><span class="meta">שבוע ${D.week} · מול ${esc(tName(D, op.uid))} · ${started ? "נעול, כמו ב-Sleeper" : "צפי לסוף השבוע"}</span><span class="sp"></span>${live ? `<span class="chip live"><i></i>חי</span>` : started ? "" : `<span class="chip">עוד לא התחיל</span>`}</div>
       <div class="lsb">${team(me, myR, MY_USER_ID, true)}
         <div class="lmid"><small>סיכוי לנצח</small><span class="n lpct">${Math.round(pw * 100)}%</span><div class="lsplit"><i style="width:${(pw * 100).toFixed(1)}%"></i></div>
-          ${started ? `<small>צפי לסוף השבוע</small><small class="d"><span class="n" style="color:var(--model)">${f1(me.exp)} : ${f1(op.exp)}</span></small>` : `<small>צפי לסוף השבוע</small><small class="d">בינתיים <span class="n">${f1(me.prov)} : ${f1(op.prov)}</span></small>`}</div>
+          <small>צפי לסוף השבוע</small><small class="d"><span class="n" style="color:var(--model)">${f1(me.exp)} : ${f1(op.exp)}</span></small></div>
         ${team(op, oppR, op.uid, false)}</div>
-      <div class="lstrip"><div><small>פער בצפי</small><span class="n ${gap >= 0 ? "pos" : "neg"}">${gap >= 0 ? "+" : "−"}${f1(Math.abs(gap))}</span></div><div><small>משחקים שנשארו</small><span class="n">${me.nLeft} : ${op.nLeft}</span></div><div><small>משחקים היום</small><span class="n">${me.nToday} : ${op.nToday}</span></div><div><small>נעולים</small><span class="n">${me.nLocked} : ${op.nLocked}</span></div></div>
-      ${started ? `<div class="tsc lq"><table class="qt"><thead><tr><th>מאיפה הנקודות</th>${dates.map(d => `<th class="${d === today ? "td" : ""}">${WD[dObj(d).getUTCDay()]}' ${dObj(d).getUTCDate()}${d === today ? " · היום" : ""}</th>`).join("")}<th>סה"כ</th></tr></thead><tbody>${qrow(me, MY_USER_ID)}${qrow(op, op.uid)}</tbody></table></div>` : ""}</section>`);
+      <div class="lstrip"><div><small>פער בצפי</small><span class="n ${gap >= 0 ? "pos" : "neg"}">${sgn(gap)}</span></div><div><small>משחקים שנשארו</small><span class="n">${me.nLeft} : ${op.nLeft}</span></div><div><small>משחקים היום</small><span class="n">${me.nToday} : ${op.nToday}</span></div><div><small>נעולים</small><span class="n">${me.nLocked} : ${op.nLocked}</span></div></div>
+      <div class="wrc-h"><b>המרוץ לפי ימים</b><span class="lg"><i class="me"></i>אתה<i class="op"></i>${esc(tName(D, op.uid))}<i class="ds"></i>צפי עד סוף השבוע</span></div>${race}</section>`);
     // the phone's score: the two numbers, the chance as one bar, three numbers below (design/week-phone.html)
     const pside = (T2, R, uid, mine) => `<div class="pside ${mine ? "me" : "op"}"><div class="pwho">${uAvI(D, uid, 38)}<div><b>${esc(tName(D, uid))}</b><small>${mine ? "אתה · " : ""}${recOf(R)} · מקום ${rankOf(D, R.roster_id)}</small></div></div><span class="pbig n${started ? "" : " model"}">${f1(started ? T2.cur : T2.exp)}</span></div>`;
     const pc = Math.round(pw * 100);
@@ -257,106 +275,120 @@ function renderWeek(){
       <div class="psides">${pside(me, myR, MY_USER_ID, true)}<span class="pcol">:</span>${pside(op, oppR, op.uid, false)}</div>
       <div class="pwin"><span class="n">${pc}%</span><span class="lsplit"><i style="width:${(pw * 100).toFixed(1)}%"></i></span><span class="n op">${100 - pc}%</span></div>
       <div class="pwl">${live ? `<span class="chip live"><i></i>חי</span> ` : ""}סיכוי לנצח · ${started ? `נעול כמו ב-Sleeper · אם נגמר עכשיו <span class="n">${f1(me.prov)} : ${f1(op.prov)}</span>` : "עוד לא התחיל"}</div>
-      <div class="pstrip"><div><small>צפי לסוף השבוע</small><span class="n mdl">${f1(me.exp)} : ${f1(op.exp)}</span></div><div><small>פער בצפי</small><span class="n ${gap >= 0 ? "pos" : "neg"}">${gap >= 0 ? "+" : "−"}${f1(Math.abs(gap))}</span></div><div><small>נשארו</small><span class="n">${me.nLeft} : ${op.nLeft}</span></div></div></section>`);
-    // where the points come from, for the phone's "מול היריב": points on a played day, games on a day to come
-    const pday = (T2, d) => { const td = d === today ? " td" : "", pts = T2.st.filter(x => x && countedOn(x) === d).reduce((a, x) => a + (x.pts || 0), 0);
-      if (pts) return `<span class="n done${td}">${f1(pts)}</span>`;
-      if (d >= today) { const n = T2.st.filter(x => x && !x.locked && x.g.some(g => g.date === d && !g.done)).length; if (n) return `<span class="g9${td}"><span class="n">${n}</span></span>`; }
-      return `<span class="dim${td}">·</span>`; };
-    phPts = started ? `<section class="blk ph-only" data-pt="vs" aria-label="מאיפה הנקודות"><div class="bh"><h2>מאיפה הנקודות</h2><span class="meta">נקודות ביום ששוחק, משחקים ביום שיבוא</span></div>
-      <div class="ppts" style="--n:${dates.length}"><span class="h"></span>${dates.map(d => `<span class="h${d === today ? " td" : ""}">${WD[dObj(d).getUTCDay()]}' ${dObj(d).getUTCDate()}</span>`).join("")}
-        <span class="nm me">אתה</span>${dates.map(d => pday(me, d)).join("")}<span class="nm">${esc(tName(D, op.uid))}</span>${dates.map(d => pday(op, d)).join("")}</div></section>` : "";
+      <div class="pstrip"><div><small>צפי לסוף השבוע</small><span class="n mdl">${f1(me.exp)} : ${f1(op.exp)}</span></div><div><small>פער בצפי</small><span class="n ${gap >= 0 ? "pos" : "neg"}">${sgn(gap)}</span></div><div><small>נשארו</small><span class="n">${me.nLeft} : ${op.nLeft}</span></div></div>
+      <div class="wrc-h"><b>המרוץ לפי ימים</b></div>${race}</section>`);
   } else html.push(`<section class="blk lm"><div class="bh"><h2>המאץ'</h2></div><p class="mut">אין מאץ'אפ לשבוע ${D.week} עדיין.</p></section>`);
 
-  // ---- the next thing to do (lime) ----
-  const alerts = compactAlerts(openAlerts()), first = alerts[0];
-  if (first) {
-    const due = first.due, slot = /^empty\|\d+\|(\d+)$/.exec(first.id);
-    let art = "", txt = strip(first.body).slice(0, 120), cls = "";
-    if (swapIds(first) && plan.ins.length) {
-      const r1 = v => Math.round(v * 10) / 10;
-      const why = x => !plan.tonight.has(x.id) ? (x.left.length ? `לא משחק ${plan.slate === today ? "היום" : `ב-${dLbl(plan.slate)}`}` : "סיים את השבוע") : isOut(x.inj) ? "בחוץ" : `צפי ${f1(x.exp)}`;
-      const pp = (x, v) => `<div class="pp">${hsI(x.id, 34)}<span><b>${esc(surname(x.p.n))}</b><small>${v}</small></span></div>`;
-      // the gain only when every number it adds up is on the card: each one out plays in that slate and isn't out
-      const sure = plan.outs.length && plan.outs.every(x => plan.tonight.has(x.id) && !isOut(x.inj));
-      const gain = plan.ins.reduce((s, x) => s + r1(plan.worth(x)), 0) - plan.outs.reduce((s, x) => s + r1(x.exp), 0);
-      txt = `${sure ? `${sg(gain)} בצפי. ` : ""}משחק מהספסל לא נספר ואי אפשר לנעול אותו.`;
-      art = `<div class="swp"><div class="col"><span class="k">נכנסים</span>${plan.ins.slice(0, 3).map(x => pp(x, `צפי ${f1(plan.worth(x))}`)).join("")}</div>
-        <span class="k mid">במקום</span><div class="col out"><span class="k">לספסל</span>${plan.outs.length ? plan.outs.slice(0, 3).map(x => pp(x, why(x))).join("") : `<div class="pp"><span><b>משבצת ריקה</b></span></div>`}</div></div>`;
-      cls = " sw";
-    } else if (slot) { art = `<div class="nx-art slot n">${SLOTS[+slot[1]]}</div>`; cls = " sw"; }
-    else if (!first.pid) { art = `<div class="nx-art ic">${xi("alert", 40)}</div>`; cls = " sw"; }
-    const when = due ? `<div class="lwhen"><div><div class="k">${due.live ? "המשחק כבר התחיל" : "עד"}</div><div class="n">${esc(due.txt)}</div></div>${!due.live && due.t > Date.now() ? `<div><div class="k">עוד</div><div class="n" data-cd="${due.t}">${cdTxt(due.t)}</div></div>` : ""}</div>` : "";
-    const acts = `<div class="acts">${aActs(first, "")}</div>`;
-    html.push(`<section class="blk nx${cls} dk-only" aria-label="הדבר הבא"><div class="bh"><h2>הדבר הבא</h2><span class="sp"></span>${alerts.length > 1 ? `<a href="#q" onclick="document.getElementById('q').scrollIntoView({behavior:'smooth',block:'center'});return false">ועוד ${alerts.length - 1} בתור</a>` : ""}</div>
-      ${first.pid && !cls ? `<div class="lnxr"><div><h3>${strip(first.title)}</h3><p>${txt}</p>${when}${acts}</div><img src="${PF(first.pid)}" alt="" onerror="this.remove()"></div>` : `<h3>${strip(first.title)}</h3><p>${txt}</p>${art}${when}${acts}`}</section>`);
-  } else {
-    const T = ALR.tonight, r0 = T && T.rows.find(r => r.tip);
-    html.push(`<section class="blk nx dk-only" aria-label="הדבר הבא"><div class="bh"><h2>הדבר הבא</h2></div><div class="lnxr"><div><h3>הכל מסודר</h3>
-      <p>${T ? `אין מה לנעול או להחליף כרגע. ${T.rows.length} שחקנים שלך משחקים ב-${dLbl(T.day)}.` : "אין לך עוד משחקים השבוע."}</p>
-      ${r0 ? `<div class="lwhen"><div><div class="k">המשחק הבא</div><div class="n">${ilTime(r0.tip.t, false)}</div></div><div><div class="k">עוד</div><div class="n" data-cd="${r0.tip.t}">${cdTxt(r0.tip.t)}</div></div></div>` : ""}</div>${r0 ? `<img src="${PF(r0.x.id)}" alt="" onerror="this.remove()">` : ""}</div></section>`);
-  }
-  // the queue stands alone only when there is one: an empty block of 599×848 was the first finding of the redesign
-  if (alerts.length > 1) {
-    const queue = alerts.slice(1);
-    const n1 = queue.filter(a => a.pri === 1).length, n2 = queue.filter(a => a.pri === 2).length;
-    html.push(`<section class="blk s5 dk-only" id="q" aria-label="מה לעשות עכשיו"><div class="bh"><h2>מה לעשות עכשיו</h2>${n1 ? `<span class="chip red">${n1} דחופים</span>` : ""}${n2 ? `<span class="chip amb">${n2} לבדוק</span>` : ""}<span class="sp"></span>${lockSyncChip()}</div>${aGroups(queue.slice(0,3))}${queue.length>3 ? `<details><summary>${queue.length === 4 ? "פעולה נוספת" : "עוד "+(queue.length-3)+" פעולות"}</summary>${aGroups(queue.slice(3))}</details>` : ""}</section>`);
-  }
-
-  // ---- the phone: one list for everything to do. Locks first, soonest deadline lit, each with its three buttons on one
-  // row; the market folds into one row that opens the market (design/week-phone.html) ----
+  // ---- 2. what waits in each tab: one line each, the details are there ----
   {
-    const locks = alerts.filter(a => a.kind === "lock").sort((a, b) => (a.due ? a.due.t : 9e15) - (b.due ? b.due.t : 9e15));
-    const mkt = alerts.filter(a => a.kind === "fa"), rest = alerts.filter(a => a.kind !== "lock" && a.kind !== "fa");
-    const small = a => { const sw = swapIds(a), nm = ids => ids.map(id => esc(surname(pOf(id).n))).join(", "); return sw ? `להכניס ${nm(sw.ins)} במקום ${sw.outs.length ? nm(sw.outs) : "המשבצת הריקה"}` : strip(a.body); };
-    const due = a => a.due ? `<div class="pdue"><span>${xi("clock", 15)}${a.due.live ? "משחק עכשיו" : esc(a.due.txt)}</span></div>` : "";
-    const lockC = (a, i) => `<article class="plk${i === 0 ? " next" : ""}"><div class="plr">${aWho(a)}<div class="tx"><b>${strip(a.title)}</b><small>${small(a)}</small></div>${due(a)}</div>${pActs(a)}</article>`;
-    const rowC = a => `<div class="prw"><div class="plr">${aWho(a)}<div class="tx"><b>${strip(a.title)}</b><small>${small(a)}</small></div>${due(a)}</div>${pActs(a)}</div>`;
-    const fold = mkt.length > 1 ? `<a class="pmkt" href="#" onclick="setTab('fa');return false"><span class="stk">${mkt.filter(a => a.pid).slice(0, 3).map(a => hsI(a.pid, 30)).join("")}</span><span class="tx"><b>${mkt.length} הזדמנויות בשוק</b><small>${strip(mkt[0].title)} · ועוד ${mkt.length - 1}</small></span>${xi("chev", 18)}</a>` : mkt.map(rowC).join("");
-    const T0 = ALR.tonight;
-    html.push(`<section class="blk ptodo ph-only" data-pt="now" aria-label="מה לעשות עכשיו בטלפון"><div class="bh"><h2>מה לעשות עכשיו</h2>${locks.length ? `<span class="chip now">${locks.length === 1 ? "נעילה אחת" : `${locks.length} נעילות`}</span>` : ""}<span class="sp"></span>${lockSyncChip().replace(' id="lockSync"', "")}</div>
-      ${locks.length ? `<div class="grp">${xi("lock")}נעילות · הקרובה ראשונה</div>${locks.map(lockC).join("")}` : ""}
-      ${rest.length ? `<div class="grp">${xi("swap")}הרכב ופציעות</div>${rest.map(rowC).join("")}` : ""}${fold}
-      ${alerts.length ? "" : `<p class="mut">${T0 ? `הכל מסודר. אין מה לנעול או להחליף כרגע, ו-${T0.rows.length} שחקנים שלך משחקים ב-${dLbl(T0.day)}.` : "הכל מסודר. אין לך עוד משחקים השבוע."}</p>`}</section>`);
+    const live = x => x.g.some(g => g.live);
+    const open = st.filter(x => !x.locked && (x.left.length || live(x)));
+    const toLock = open.filter(x => x.act === "lock" && !live(x));
+    const nextTip = x => x.left.length ? tipAt(x.team, x.left[0].date) : Infinity;
+    const nx = open.filter(x => !live(x)).sort((a, b) => nextTip(a) - nextTip(b))[0];
+    const when = x => { const t = tipOf(x.team, x.left[0].date); return t && t.t ? ilTime(t.t) : dLbl(x.left[0].date); };
+    const nm = list => list.map(x => esc(surname(x.p.n))).join(", ");
+    const sw = bestSwaps(X, 1)[0];
+    const hurt = [...me.st, ...me.bench, ...me.ir].filter(x => x && x.inj);
+    const hurtOut = hurt.filter(x => isOut(x.inj)), hurtSt = hurt.filter(x => me.st.includes(x) && !x.locked && isOut(x.inj));
+    const rets = hurt.map(x => ({x, r: (espnInjOf(x.id) || {}).ret})).filter(o => o.r).sort((a, b) => a.r.localeCompare(b.r));
+    const alerts = openAlerts().length;
+    const row = (ic, k, t, s, go, cls = "") => `<button type="button" class="whub-r${cls}" onclick="${go}"><span class="ic">${xi(ic, 18)}</span><span class="tx"><small class="k">${k}</small><b>${t}</b><small>${s}</small></span>${xi("chev", 16)}</button>`;
+    html.push(`<section class="blk s4 whub" data-pt="now" aria-label="מה מחכה לך"><div class="bh"><h2>מה מחכה לך</h2><span class="meta">הפרטים בכל טאב</span></div>
+      ${row("lock", "נעילות", toLock.length ? `${toLock.length === 1 ? "נעילה אחת" : `${toLock.length} נעילות`} עכשיו` : open.length ? `${open.length} פתוחים, אין מה לנעול כרגע` : "כל הפותחים נעולים או סיימו",
+        nx ? `הבא: ${esc(surname(nx.p.n))} · ${esc(when(nx))}` : `${st.filter(x => x.locked).length} נעולים מתוך ${SLOTS.length}`, "setTab('watch')", toLock.length ? " hot" : "")}
+      ${row("swap", "הרכב", plan.ins.length ? `להכניס ${nm(plan.ins.slice(0, 2))}` : "ההרכב מסודר", plan.ins.length ? `במקום ${plan.outs.length ? nm(plan.outs.slice(0, 2)) : "משבצת ריקה"}` : hurtSt.length ? `${nm(hurtSt)} בחוץ ועדיין בהרכב` : "אין שינוי לפני המשחקים הבאים", "setTab('watch')", plan.ins.length || hurtSt.length ? " hot" : "")}
+      ${row("userplus", "שוק", sw ? `${esc(surname(sw.c.p.n))} במקום ${esc(surname(sw.d.p.n))}` : "אין החלפה ששווה עכשיו", sw ? `<span class="n">${sgn(sw.g)}</span> בשבועיים` : "המעקב ממשיך בשוק", "setTab('fa')")}
+      ${row("shield", "פציעות", hurt.length ? `${hurtOut.length} בחוץ${hurt.length > hurtOut.length ? ` · ${hurt.length - hurtOut.length} בספק` : ""}` : "אין פצועים אצלך", rets.length ? `${esc(surname(rets[0].x.p.n))} חוזר ${ijDate(rets[0].r)}` : hurt.length ? "בלי תאריך חזרה" : "כל הסגל כשיר", "setTab('inj')", hurtSt.length ? " hot" : "")}
+      ${row("bell", "התראות", alerts ? `${alerts} פתוחות` : "אין התראות פתוחות", alerts ? "פתיחת הרשימה" : "הכל טופל", "toggleAlertsPop()")}</section>`);
   }
 
-  // ---- tonight: a card for each game with your players, Israel time ----
-  const T = ALR.tonight;
-  if (T) {
-    const games = {};
-    const add = (x, mine) => { const g = x.g.find(y => y.date === T.day && !y.done); if (!g) return;
-      const home = g.home ? x.team : g.opp, away = g.home ? g.opp : x.team, k = away + "@" + home;
-      const G = games[k] || (games[k] = {away, home, tip: tipOf(x.team, T.day), me: [], op: []}); (mine ? G.me : G.op).push(x); };
-    all.forEach(x => add(x, true)); oppAll.forEach(x => add(x, false));
-    const note = x => x.locked ? `נעול על ${f1(x.pts || 0)}` : outIds.has(x.id) ? "לספסל הלילה" : insIds.has(x.id) ? "להכניס להלילה" : !stIds.has(x.id) ? (isOut(x.inj) ? injTxt(x.inj) : "לא נספר")
-      : isOut(x.inj) ? injTxt(x.inj) : x.act === "lock" ? `לנעול לפני המשחק · ${f1(x.lastFp)}` : x.left.length >= 2 ? `לנעול מעל <span class="n" style="font-weight:700;color:var(--tx)">${f1(x.V[x.left.length - 1])}</span>` : "המשחק האחרון: הוא נספר";
-    const rows = Object.values(games).sort((a, b) => ((a.tip ? a.tip.t : 9e15) - (b.tip ? b.tip.t : 9e15)) || (b.me.length - a.me.length));
-    const mineR = rows.filter(G => G.me.length), firstG = mineR.find(G => !G.tip || G.tip.state !== "in");
-    const shown = SEA.wkAllG ? mineR : mineR.slice(0, 5);
-    const myOn = T.rows.filter(r => r.start).length, opOn = op ? op.st.filter(x => x && x.g.some(g => g.date === T.day && !g.done)).length : 0;
-    const startedG = rows.filter(G => G.me.some(x => stIds.has(x.id))).length;
-    const espn = TIP[T.day] ? TIP[T.day].games : [];
-    const rec = (team) => { const g = espn.find(y => y.away.team === team || y.home.team === team); return g ? ((g.away.team === team ? g.away : g.home).rec || "") : ""; };
-    const mineRow = x => { const i = me.st.indexOf(x), sl = i >= 0 ? SLOTS[i] : me.ir.includes(x) ? "IR" : "ספסל", bench = i < 0;
-      return `<div class="lmine${bench ? " bn" : ""}${isOut(x.inj) ? " out" : ""}">${hsI(x.id, 40)}<div><b>${esc(surname(x.p.n))} · ${sl}</b><small>${note(x)}</small></div></div>`; };
-    const card = G => { const isLive = G.tip && G.tip.state === "in", nxt = G === firstG;
-      return `<article class="lgc${nxt || isLive ? " next" : ""}"><header><span class="t n">${G.tip ? (isLive ? "חי" : ilTime(G.tip.t, false)) : "·"}</span>${isLive ? `<span class="chip live"><i></i>משחק עכשיו</span>` : nxt ? `<span class="chip now">הראשון שלך</span>` : ""}</header>
-        <div class="lvs"><div class="ltt">${tlI(G.away)}<b>${esc(G.away)}</b><small class="n">${esc(rec(G.away))}</small></div><span class="at">@</span><div class="ltt">${tlI(G.home)}<b>${esc(G.home)}</b><small class="n">${esc(rec(G.home))}</small></div></div>
-        ${G.me.map(mineRow).join("")}${G.op.length ? `<div class="lop"><span>יריב</span>${G.op.map(x => hsI(x.id, 24)).join("")}</div>` : ""}</article>`; };
-    html.push(`<section class="blk ${alerts.length > 1 ? "s7" : "s12"} dk-only" aria-label="הלילה"><div class="bh"><h2>${T.day === today ? "הלילה" : `המשחקים הבאים · ${dLbl(T.day)}`}</h2><span class="meta">שעון ישראל · ${startedG} משחקים עם מתחילים שלך · אצלך ${myOn} בהרכב, אצלו ${opOn}</span><span class="sp"></span><a href="#" onclick="setTab('news');return false">כל המשחקים ←</a></div>
-      ${shown.length ? `<div class="lgcs">${shown.map(card).join("")}</div>` : `<p class="mut">אין לך שחקנים במשחקים של ${dLbl(T.day)}.</p>`}
-      ${mineR.length > 5 ? `<div style="text-align:center;margin-top:12px"><button class="btn" onclick="SEA.wkAllG=!SEA.wkAllG;renderWeek()">${SEA.wkAllG ? "פחות" : `עוד ${mineR.length - 5} משחקים עם שחקנים שלך`}</button></div>` : ""}</section>`);
-    // the phone: a row for each game, your player and his bar after the game; the later games fold into one line
-    const prow = G => { const isLive = G.tip && G.tip.state === "in", nxt = G === firstG, x = G.me[0], i = me.st.indexOf(x), sl = i >= 0 ? SLOTS[i] : me.ir.includes(x) ? "IR" : "ספסל";
-      return `<div class="pgm${nxt || isLive ? " next" : ""}"><span class="t n">${G.tip ? (isLive ? "חי" : ilTime(G.tip.t, false)) : "·"}${isLive ? "<small>משחק עכשיו</small>" : nxt ? "<small>הראשון שלך</small>" : ""}</span>
-        <span class="ppl${i < 0 ? " bn" : ""}">${hsI(x.id, 32)}<span><b>${esc(surname(x.p.n))} · ${sl}</b><small>${note(x)}${G.me.length > 1 ? ` · ועוד ${G.me.length - 1}` : ""}</small></span></span>
-        <span class="pmu">${tlI(G.away, 22)}${esc(G.away)}<span class="at">@</span>${esc(G.home)}${tlI(G.home, 22)}</span></div>`; };
-    const later = mineR.slice(5), lp = later.flatMap(G => G.me), lt = later.filter(G => G.tip);
-    html.push(`<section class="blk ph-only" data-pt="now" aria-label="הלילה בטלפון"><div class="bh"><h2>${T.day === today ? "הלילה" : "המשחקים הבאים"}</h2><span class="meta">${dLbl(T.day)} · ${myOn} שלך ב-${startedG} משחקים</span><span class="sp"></span><a href="#" onclick="setTab('news');return false">כל המשחקים</a></div>
-      ${mineR.length ? `<div class="pgl">${mineR.slice(0, 5).map(prow).join("")}</div>` : `<p class="mut">אין לך שחקנים במשחקים של ${dLbl(T.day)}.</p>`}
-      ${lp.length ? `<div class="plater"><span class="stk">${lp.slice(0, 6).map(x => hsI(x.id, 26)).join("")}</span><span>ועוד ${lp.length} שלך${lt.length ? `, <span class="n">${ilTime(lt[0].tip.t, false)}</span>${lt.length > 1 ? ` עד <span class="n">${ilTime(lt[lt.length - 1].tip.t, false)}</span>` : ""}` : ""}</span></div>` : ""}</section>`);
-  } else html.push(`<section class="blk s12" data-pt="now" aria-label="הלילה"><div class="bh"><h2>הלילה</h2></div><p class="mut">אין לך עוד משחקים השבוע.</p></section>`);
+  // ---- 3. the season, week by week, and 4. how much of the possible the locks kept ----
+  const L = LIVE.data, Mo = L ? liveModel(L) : null, tm = Mo && Mo.teams.find(t => t.uid === MY_USER_ID);
+  if (!Mo || !tm) html.push(`<section class="blk s12 wssn" data-pt="season"><div class="bh"><h2>העונה שלך</h2></div><p class="mut">${LIVE.err ? "לא הצלחתי למשוך את העונה מ-Sleeper." : "טוען את העונה מ-Sleeper"}</p></section>`);
+  else if (!Mo.regDone) html.push(`<section class="blk s12 wssn" data-pt="season"><div class="bh"><h2>העונה שלך</h2></div><p class="mut">מתמלא אחרי השבוע הראשון.</p></section>`);
+  else {
+    const n = Mo.regDone, rid = tm.rid, P = L.legPts || {};
+    const wk = Array.from({length: n}, (_, i) => {
+      const o = Mo.opp[rid][i], mx = P[i + 1] && P[i + 1][rid] ? P[i + 1][rid][1] : null;
+      return {w: i + 1, a: Mo.pts[rid][i] || 0, b: o != null ? Mo.pts[o][i] || 0 : null, r: Mo.res[rid][i], mx};
+    });
+    const over = op && !me.nLeft && !op.nLeft && ![...me.st, ...op.st].some(x => x && x.g.some(g => g.live));
+    const cur = op ? {w: D.week, a: over ? me.prov : me.exp, b: over ? op.prov : op.exp, cur: true, over} : null;
+    const rows = cur && D.week > n ? [...wk, cur] : wk;
+    // all-play: every week against every other team
+    let apW = 0, apL = 0;
+    for (let i = 0; i < n; i++) Mo.teams.forEach(t => { if (t.rid === rid) return; const a = Mo.pts[rid][i] || 0, b = Mo.pts[t.rid][i] || 0; if (a > b) apW++; else if (a < b) apL++; });
+    const byPf = Mo.teams.slice().sort((a, b) => b.pf - a.pf), pfRank = byPf.findIndex(t => t.rid === rid) + 1;
+    const byPa = Mo.teams.slice().sort((a, b) => b.pa - a.pa), paRank = byPa.findIndex(t => t.rid === rid) + 1;
+    const xw = apW + apL ? apW / (apW + apL) * n : 0;
+    const kpi = (k, v, s, cls = "") => `<div class="wk${cls}"><small>${k}</small><span class="n">${v}</span><small>${s}</small></div>`;
+    // the dumbbell: you and the opponent each week, the line green on a win; a ring where Sleeper's max was
+    const vals = rows.flatMap(r => [r.a, r.b, r.mx]).filter(v => v != null);
+    const lo = Math.floor(Math.min(...vals) * 0.96 / 10) * 10, hi = Math.ceil(Math.max(...vals) * 1.02 / 10) * 10;
+    const VW = PHONE.matches ? 420 : 900, N = rows.length, x = i => N < 2 ? VW / 2 : VW - 80 - i * ((VW - 150) / (N - 1)), y = v => 196 - (v - lo) / (hi - lo || 1) * 176;
+    const gstep = hi - lo > 120 ? 40 : 20, grid = []; for (let v = Math.ceil(lo / gstep) * gstep; v <= hi; v += gstep) grid.push(v);
+    const opName = i => { const o = Mo.opp[rid][i]; const t = o != null && Mo.byRid[o]; return t ? t.name : ""; };
+    const svg = `<svg class="wdb" viewBox="0 0 ${VW} 236" role="img" aria-label="הניקוד שלך מול היריב בכל שבוע">
+      ${grid.map(v => `<line x1="30" x2="${VW - 44}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="ax" x="${VW - 4}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${v}</text>`).join("")}
+      ${rows.map((r, i) => { const X1 = x(i).toFixed(1), win = r.cur ? r.a >= r.b : r.r === "W";
+        return `<g class="wkg${r.cur ? " cur" : win ? " w" : " l"}"><title>שבוע ${r.w}${r.cur ? (r.over ? " · נגמר, Sleeper עוד לא סגר רשמית" : " · צפי") : ""} · אתה ${f1(r.a)} · ${esc(r.cur ? tName(D, op.uid) : opName(i))} ${r.b != null ? f1(r.b) : "·"}${r.mx ? ` · המקסימום ${f1(r.mx)}` : ""}</title>
+          ${r.mx ? `<line class="mxl" x1="${X1}" x2="${X1}" y1="${y(r.a).toFixed(1)}" y2="${y(r.mx).toFixed(1)}"/><circle class="mx" cx="${X1}" cy="${y(r.mx).toFixed(1)}" r="5"/>` : ""}
+          ${r.b != null ? `<line class="gp" x1="${X1}" x2="${X1}" y1="${y(r.a).toFixed(1)}" y2="${y(r.b).toFixed(1)}"/><circle class="o" cx="${X1}" cy="${y(r.b).toFixed(1)}" r="5.5"/>` : ""}
+          <circle class="m" cx="${X1}" cy="${y(r.a).toFixed(1)}" r="6.5"/>
+          <text class="wl" x="${X1}" y="214" text-anchor="middle">${r.cur ? "השבוע" : `שבוע ${r.w}`}</text><text class="res" x="${X1}" y="230" text-anchor="middle">${r.cur ? (r.over ? (win ? "ניצחון?" : "הפסד?") : "צפי") : win ? "ניצחון" : "הפסד"}</text></g>`; }).join("")}</svg>`;
+    html.push(`<section class="blk s8 wssn" data-pt="season" aria-label="העונה שלך"><div class="bh"><h2>העונה שלך</h2><span class="meta">הניקוד הרשמי של Sleeper, שבוע אחרי שבוע</span></div>
+      <div class="wkpi">${kpi("מאזן", `${tm.wins}-${tm.losses}`, `מקום ${tm.rank} מתוך ${Mo.teams.length}`)}${kpi("ממוצע לשבוע", f1(tm.pf), `${pfRank === 1 ? "הכי הרבה בליגה" : `מקום ${pfRank} בליגה`}`)}
+        ${kpi("מול כל הליגה", `${apW}-${apL}`, `${f1(xw)} ניצחונות היו מגיעים לך`, xw - tm.wins >= 1 ? " luck" : "")}${kpi("נגדך בממוצע", f1(tm.pa), paRank === 1 ? "הכי הרבה בליגה" : `מקום ${paRank} בליגה`)}</div>
+      <div class="wlg"><span><i class="m"></i>אתה</span><span><i class="o"></i>היריב</span><span><i class="mx"></i>המקסימום שהיה אפשר</span><span><i class="ln w"></i>ניצחון</span><span><i class="ln l"></i>הפסד</span></div>
+      ${svg}</section>`);
+    // the locks: Sleeper's points against its max_points (the best game of each player in the best lineup, in hindsight)
+    const eff = Mo.teams.map(t => { let a = 0, m = 0, k = 0; for (let w = 1; w <= n; w++) { const v = P[w] && P[w][t.rid]; if (v && v[1]) { a += v[0]; m += v[1]; k++; } } return {t, p: m ? a / m * 100 : null, gap: k ? (m - a) / k : null}; }).filter(e => e.p != null).sort((a, b) => b.p - a.p);
+    const mine = eff.find(e => e.t.rid === rid);
+    if (mine) {
+      const rank = eff.indexOf(mine) + 1, best = eff[0];
+      const lo2 = Math.floor(Math.min(...eff.map(e => e.p)) / 5) * 5 - 5, sc = v => (v - lo2) / (100 - lo2) * 100;
+      const perWk = wk.filter(r => r.mx).map(r => ({w: r.w, p: r.a / r.mx * 100}));
+      html.push(`<section class="blk s4 weff" data-pt="season" aria-label="ניצול הנעילות"><div class="bh"><h2>ניצול הנעילות</h2><span class="meta">מה נספר מתוך המקסימום</span></div>
+        <div class="wbig"><span class="n">${mine.p.toFixed(1)}%</span><small>מקום ${rank} מתוך ${eff.length} · נשארו בחוץ <span class="n">${f1(mine.gap)}</span> נק' בשבוע${best.t.rid !== rid ? `, אצל ${esc(best.t.name)} <span class="n">${f1(best.gap)}</span>` : ""}</small></div>
+        <div class="wdots"><div class="ax"><span class="n">${lo2}%</span><span class="n">100%</span></div>${eff.map(e => `<div class="wdr${e.t.rid === rid ? " me" : ""}"><span class="nm">${esc(e.t.name)}</span><span class="tr"><i style="right:${sc(e.p).toFixed(1)}%"></i></span><span class="n">${e.p.toFixed(1)}%</span></div>`).join("")}</div>
+        ${perWk.length ? `<div class="wwk"><small>אצלך לפי שבוע${perWk.length > 8 ? " · 8 האחרונים" : ""}</small><div>${perWk.slice(-8).map(r => `<span class="${r.p >= 95 ? "hi" : r.p < 90 ? "lo" : ""}"><small>${r.w}</small><b class="n">${Math.round(r.p)}%</b></span>`).join("")}</div></div>` : ""}
+        <div class="note">המקסימום הוא של Sleeper: המשחק הכי טוב של כל שחקן בהרכב הכי טוב, בדיעבד. הפער כולל נעילה מוקדמת או מאוחרת וגם מי שישב בספסל.</div></section>`);
+    } else html.push(`<section class="blk s4 weff" data-pt="season"><div class="bh"><h2>ניצול הנעילות</h2></div><p class="mut">Sleeper עוד לא סגר שבוע. מתמלא אחרי השבוע הראשון.</p></section>`);
+  }
 
+  // ---- 5. where the points go this week: the slots against the opponent, and what each lock kept ----
+  if (op) {
+    const gaps = SLOTS.map((s, i) => { const a = me.st[i] ? me.st[i].exp : 0, b = op.st[i] ? op.st[i].exp : 0; return {s, a, b, d: a - b, i}; });
+    const mxd = Math.max(1, ...gaps.map(g => Math.abs(g.d))), tot = me.exp - op.exp;
+    html.push(`<section class="blk s6 wgap" data-pt="now" aria-label="משבצת מול משבצת"><div class="bh"><h2>משבצת מול משבצת</h2><span class="meta">הצפי שלך מול ${esc(tName(D, op.uid))}</span></div>
+      <div class="wgr head"><span></span><span>אתה</span><span class="c"><span>יותר אצלו</span><span>יותר אצלך</span></span><span>הוא</span></div>
+      ${gaps.map(g => `<div class="wgr" title="${esc(me.st[g.i] ? me.st[g.i].p.n : "ריק")} מול ${esc(op.st[g.i] ? op.st[g.i].p.n : "ריק")}"><span class="sl">${g.s}</span><span class="n${g.d >= 0 ? " b" : ""}">${f1(g.a)}</span><span class="c"><i class="${g.d >= 0 ? "pos" : "neg"}" style="width:${(Math.abs(g.d) / mxd * 50).toFixed(1)}%"></i><b class="n ${g.d >= 0 ? "pos" : "neg"}">${sgn(g.d)}</b></span><span class="n${g.d < 0 ? " b" : ""}">${f1(g.b)}</span></div>`).join("")}
+      <div class="wgt">סה"כ בצפי <span class="n ${tot >= 0 ? "pos" : "neg"}">${sgn(tot)}</span></div></section>`);
+  }
+  {
+    // a starter counts once his week is decided (locked, or no games left): what counted against his best game this week
+    const done = st.filter(x => x.played.length && (x.locked || !x.left.length));
+    const rows = done.map(x => { const best = Math.max(...x.played.map(g => g.fp || 0)); return {x, c: x.locked ? x.pts || 0 : x.lastFp || 0, best}; }).sort((a, b) => (b.best - b.c) - (a.best - a.c));
+    const sc = Math.max(1, ...rows.map(r => r.best)), C = rows.reduce((s, r) => s + r.c, 0), Bst = rows.reduce((s, r) => s + r.best, 0);
+    html.push(`<section class="blk s6 wcnt" data-pt="now" aria-label="מה נספר השבוע"><div class="bh"><h2>מה נספר השבוע</h2><span class="meta">${rows.length ? `${rows.length} פותחים שהשבוע שלהם נסגר` : "עוד אין פותח שנסגר"}</span></div>
+      ${rows.length ? `<div class="wlsum"><span class="n">${f1(C)}</span><small>נספר מתוך <span class="n">${f1(Bst)}</span> אם כל אחד היה ננעל על המשחק הכי טוב שלו (<span class="n">${(C / Bst * 100).toFixed(0)}%</span>)</small></div>
+      ${rows.map(r => `<div class="wlr">${hsI(r.x.id, 32)}<span class="nm"><b>${esc(surname(r.x.p.n))}</b><small>${r.x.locked ? `נעול ${dLbl(r.x.lockedOn)}` : "המשחק האחרון"}</small></span><span class="br"><i class="b" style="width:${(r.best / sc * 100).toFixed(1)}%"></i><i class="c" style="width:${(r.c / sc * 100).toFixed(1)}%"></i></span><span class="n v">${f1(r.c)}</span><span class="n d${r.best - r.c >= 5 ? " lo" : ""}">${r.best - r.c > 0.05 ? `−${f1(r.best - r.c)}` : "✓"}</span></div>`).join("")}
+      <div class="note">הפס הכהה = מה שנספר, הבהיר = המשחק הכי טוב שלו השבוע. ✓ = ננעל על הכי טוב.</div>` : `<p class="mut">כשפותח ננעל או מסיים את השבוע, הוא מופיע כאן עם ההשוואה למשחק הכי טוב שלו.</p>`}</section>`);
+  }
+  out.innerHTML = html.join("");
+  applyPT(out, "week");
+  seasonHeader();
+}
+
+// ---------- the lock board and the opponent's locks (in "נעילות והרכב" since 30.11.2026, before that in "השבוע שלי") ----------
+function lockBoardHtml(X){
+  const {D, Wm, me, op, plan} = X, html = [];
+  const all = [...me.st.filter(Boolean), ...me.bench];
+  const oppAll = op ? [...op.st.filter(Boolean), ...op.bench] : [];
+  const stIds = new Set(me.st.filter(Boolean).map(x => x.id)), insIds = new Set(plan.ins.map(x => x.id)), outIds = new Set(plan.outs.map(x => x.id));
+  const today = Wm.today, dates = Wm.dates, T = ALR.tonight;
+  const countedOn = x => x ? (x.locked ? x.lockedOn : x.lastDate) : null;
   // ---- the lock board ----
   const F = S.wkF || "st";
   const cnt2 = (list, d) => list.filter(x => x.g.some(g => g.date === d)).length;
@@ -400,7 +432,7 @@ function renderWeek(){
   html.push(`<section class="blk s12 lboard dk-only" aria-label="הלוח של השבוע">
     <div class="bh"><h2>הלוח של השבוע</h2><span class="meta">נעלת על ציון ישן? לחיצה עליו מסמנת</span><span class="sp"></span>
       <div class="lgd"><span><span class="sc k" style="min-width:26px;line-height:18px;font-size:11.5px">40</span>נעול</span><span><span class="sc av" style="min-width:26px;line-height:18px;font-size:11.5px">21</span>נספר, אפשר לנעול</span><span><i style="display:inline-block;width:2px;height:12px;background:var(--model)"></i>רף</span></div>
-      <div class="seg">${[["st", "מתחילים"], ["bn", "ספסל ו-IR"], ["all", "הכל"]].map(([k, t]) => `<button class="${F === k ? "on" : ""}" onclick="S.wkF='${k}';save();renderWeek()">${t}</button>`).join("")}</div></div>
+      <div class="seg">${[["st", "מתחילים"], ["bn", "ספסל ו-IR"], ["all", "הכל"]].map(([k, t]) => `<button class="${F === k ? "on" : ""}" onclick="S.wkF='${k}';save();renderWatch()">${t}</button>`).join("")}</div></div>
     <div class="tsc"><table class="tb"><thead><tr><th style="width:250px">שחקן</th>${dates.map(d => `<th class="${d === today ? "td" : ""}">${d === today ? `היום · ${dLbl(d)}` : dLbl(d)}<b>${cnt2(all, d)} · ${cnt2(oppAll, d)}</b></th>`).join("")}<th>למשחק</th><th>נספר</th><th>רף</th><th style="width:84px">מול הרף</th><th style="width:96px">מה לעשות</th></tr></thead>
     <tbody>${F !== "bn" ? stRows : ""}${F !== "st" ? `<tr class="sec"><td colspan="${cols}">ספסל · ${me.bench.length} · באפור: המשחק האחרון והרף אם יהיה בהרכב, לא נספר</td></tr>${bnRows}${irRows ? `<tr class="sec"><td colspan="${cols}">IR</td></tr>${irRows}` : ""}` : ""}</tbody></table></div></section>`);
   // ---- the opponent's locks (06.11.2026): Sleeper's API shows his lock only once the player plays again, so a game he
@@ -444,42 +476,12 @@ function renderWeek(){
     const right = cls === "lock" || cls === "done" ? `<button type="button" class="chip${cls === "lock" ? " now" : ""}" onclick="toggleLock('${x.id}')">${txt}</button>` : bar != null ? `<small>רף <span class="n">${f1(bar)}</span></small>` : `<small>${txt}</small>`;
     return `<div class="pbr${cls === "lock" ? " lockme" : ""}"><span class="sl${bench ? " BN" : ""}">${slot}</span>${hsI(x.id, 40)}<div class="tx"><b>${pName(x)}</b><small>${when}${x.left.length ? ` · נשארו ${x.left.length}` : " · סיים"}</small></div><div class="val"><span class="n${bench ? " hyp" : ""}">${nn(bench ? x.lastFp : x.pts)}</span>${right}${!bench && ["lock","wait"].includes(x.act) && x.left[0] ? "<small>עד "+esc(dueOf(x.team,x.left[0].date).txt)+"</small>" : ""}</div></div>`; };
   const chips = gDays.map(d => { const n = me.st.filter(x => x && x.g.some(g => g.date === d)).length;
-    return `<button type="button" class="${d === pd ? "on" : ""}${d === nextD ? " nw" : ""}" onclick="SEA.wkDay='${d}';renderWeek()"><b>${dLbl(d)}</b><small>${d < today ? "שוחק · " : d === nextD ? "הבא · " : ""}${n}</small></button>`; }).join("");
+    return `<button type="button" class="${d === pd ? "on" : ""}${d === nextD ? " nw" : ""}" onclick="SEA.wkDay='${d}';renderWatch()"><b>${dLbl(d)}</b><small>${d < today ? "שוחק · " : d === nextD ? "הבא · " : ""}${n}</small></button>`; }).join("");
   html.push(`<section class="blk pboard ph-only" data-pt="board" aria-label="הלוח של השבוע בטלפון"><div class="pdays">${chips}</div>
-    <div class="pbar"><div class="seg">${[["st", `מתחילים <span class="n">${me.st.filter(Boolean).length}</span>`], ["bn", `ספסל ו-IR <span class="n">${me.bench.length + me.ir.length}</span>`]].map(([k, t]) => `<button type="button" class="${PF2 === k ? "on" : ""}" onclick="S.wkF='${k}';save();renderWeek()">${t}</button>`).join("")}</div><small>${PF2 === "bn" ? "אחרון והרף<br>אם יהיה בהרכב" : "נספר עכשיו<br>והרף לנעילה"}</small></div>
+    <div class="pbar"><div class="seg">${[["st", `מתחילים <span class="n">${me.st.filter(Boolean).length}</span>`], ["bn", `ספסל ו-IR <span class="n">${me.bench.length + me.ir.length}</span>`]].map(([k, t]) => `<button type="button" class="${PF2 === k ? "on" : ""}" onclick="S.wkF='${k}';save();renderWatch()">${t}</button>`).join("")}</div><small>${PF2 === "bn" ? "אחרון והרף<br>אם יהיה בהרכב" : "נספר עכשיו<br>והרף לנעילה"}</small></div>
     <div class="prows">${PF2 === "st" ? me.st.map((x, i) => x ? prowB(x, SLOTS[i]) : "").join("") : [...me.bench.map(x => prowB(x, "BN")), ...me.ir.map(x => prowB(x, "IR"))].join("")}</div>
     <p class="note">הרף הוא כמה צריך כדי לנעול אחרי המשחק, לפי כמה משחקים נשארו. נעלת על ציון ישן? במחשב, לחיצה עליו בלוח.</p></section>`);
-
-  // ---- bottom row: where you lose, swaps, injuries ----
-  if (op) {
-    const gaps = SLOTS.map((s, i) => { const a = me.st[i] ? me.st[i].exp : 0, b = op.st[i] ? op.st[i].exp : 0; return {s, a, b, d: a - b, i}; });
-    const list = SEA.wkHH ? gaps : [...gaps].sort((x, y) => Math.abs(y.d) - Math.abs(x.d)).slice(0, 4);
-    const tot = me.exp - op.exp;
-    html.push(`<section class="blk s4 dk-only" aria-label="איפה אתה מפסיד"><div class="bh"><h2>איפה אתה מפסיד</h2><span class="meta">${SEA.wkHH ? "כל המשבצות" : "הפערים הגדולים"} מול ${esc(tName(D, op.uid))}</span></div>
-      <div class="lgap head"><span></span><span>הוא</span><span>אתה</span><span class="ds">הפרש</span></div>
-      ${list.map(g => `<div class="lgap" title="${esc(me.st[g.i] ? me.st[g.i].p.n : "ריק")} מול ${esc(op.st[g.i] ? op.st[g.i].p.n : "ריק")}"><span class="sl">${g.s}</span><span class="n opv">${f1(g.b)}</span><span class="n">${f1(g.a)}</span><span class="n d ${g.d >= 0 ? "pos" : "neg"}">${g.d >= 0 ? "+" : "−"}${f1(Math.abs(g.d))}</span></div>`).join("")}
-      <div class="note" style="display:flex;justify-content:space-between;gap:8px"><span>הפער הכולל <span class="n" style="font-weight:700">${tot >= 0 ? "+" : "−"}${f1(Math.abs(tot))}</span></span><a href="#" class="lnk" onclick="SEA.wkHH=!SEA.wkHH;renderWeek();return false">${SEA.wkHH ? "רק הגדולים" : `כל ${SLOTS.length} המשבצות`}</a></div></section>`);
-    const mx = Math.max(1, ...list.map(g => Math.max(g.a, g.b)));
-    html.push(`<section class="blk ph-only" data-pt="vs" aria-label="איפה אתה מפסיד בטלפון"><div class="bh"><h2>איפה אתה מפסיד</h2><span class="meta">${SEA.wkHH ? "כל המשבצות" : "הפערים הגדולים"}, בצפי</span></div>
-      <div class="pgap head"><span></span><span>אתה</span><span>${esc(tName(D, op.uid))}</span><span class="d">הפרש</span></div>
-      ${list.map(g => `<div class="pgap"><span class="sl">${g.s}</span><span class="half me"><i style="width:${(g.a / mx * 100).toFixed(0)}%"></i><span class="n">${f1(g.a)}</span></span><span class="half op"><i style="width:${(g.b / mx * 100).toFixed(0)}%"></i><span class="n">${f1(g.b)}</span></span><span class="n d ${g.d >= 0 ? "pos" : "neg"}">${g.d >= 0 ? "+" : "−"}${f1(Math.abs(g.d))}</span></div>`).join("")}
-      <div class="ptot">הפער הכולל בצפי <span class="n ${tot >= 0 ? "pos" : "neg"}">${tot >= 0 ? "+" : "−"}${f1(Math.abs(tot))}</span><a href="#" class="lnk" onclick="SEA.wkHH=!SEA.wkHH;renderWeek();return false">${SEA.wkHH ? "רק הגדולים" : `כל ${SLOTS.length} המשבצות`}</a></div></section>`);
-    html.push(phPts);
-  }
-  const sw = bestSwaps(X, 3);
-  html.push(`<section class="blk s4 dk-only" aria-label="החלפות בשוק"><div class="bh"><h2>החלפות בשוק</h2><span class="meta">כמה מרוויח הסגל</span><span class="sp"></span><a href="#" onclick="setTab('fa');return false">לכל השוק ←</a></div>
-    <div class="lls">${sw.length ? sw.map(s => `<div class="lli"><span class="pa">${hsI(s.c.p.id, 52)}${tlI(s.c.team)}</span><div><b>${nameLink(s.c.p)}</b><small>במקום ${esc(surname(s.d.p.n))} · ${(s.c.p.pos || []).join("/")}</small></div><span class="n lval">+${f1(s.g)}</span></div>`).join("")
-      : `<p class="mut">אין כרגע הרמה ששווה ${SWAP_MIN} נקודות למשחק.</p>`}</div></section>`);
-  const injRows = [...[...me.st, ...me.bench, ...me.ir].filter(Boolean).map(x => [x, true]), ...(op ? [...op.st, ...op.bench, ...op.ir].filter(Boolean).map(x => [x, false]) : [])].filter(([x]) => x.inj);
-  const where = (x, mine) => { const T2 = mine ? me : op, i = T2.st.indexOf(x);
-    return `${i >= 0 ? `${mine ? "בהרכב שלך" : "בהרכב שלו"} (${SLOTS[i]})` : T2.ir.includes(x) ? "IR" : "ספסל"}${x.locked ? ` · נעול ${f1(x.pts || 0)}` : ""}`; };
-  const myInj = injRows.filter(r => r[1]).length;
-  html.push(`<section class="blk s4" data-pt="vs" aria-label="פציעות"><div class="bh"><h2>פציעות</h2><span class="meta">${myInj} אצלך · ${injRows.length - myInj} אצל היריב</span></div>
-    <div class="lls">${injRows.map(([x, mine]) => `<div class="lli"><span class="pa">${hsI(x.id, 52)}${tlI(x.team)}</span><div><b>${pName(x)}</b><small>${where(x, mine)}${x.inj.part ? ` · ${esc(x.inj.part)}` : ""}</small></div><span class="chip ${isOut(x.inj) ? "red" : "amb"}">${esc(injTxt(x.inj))}</span></div>`).join("") || `<p class="mut">אין פצועים אצלך או אצל היריב.</p>`}</div>
-    <div class="note">הסטטוסים מ-Sleeper, מתעדכנים פעם בשעה.</div></section>`);
-  out.innerHTML = html.join("");
-  applyPT(out, "week");
-  seasonHeader();
+  return html;
 }
 
 // ---------- "שוק חופשי" ----------
@@ -832,17 +834,13 @@ function renderNews(){
 
   // the injury report moved to "שחקנים ופציעות" (25.11.2026); the news takes the whole row, in two columns
 
-  // ---- moves: the NBA (ESPN) or the league (Sleeper) ----
-  const TF = NEWS.txF || "nba";
-  const rOwner = rid => (D.rosters.find(r => r.roster_id === rid) || {}).owner_id;
-  const lgTx = [...D.tx].filter(t => t.status === "complete").sort((a, b) => b.created - a.created).slice(0, 10), nbaTx = (NEWS.tx || []).slice(0, 14);
-  const lgRows = lgTx.map(t => { const adds = Object.entries(t.adds || {}), drops = Object.entries(t.drops || {}), u = rOwner((adds[0] || drops[0] || [])[1] || (t.roster_ids || [])[0]), d = new Date(t.created);
-    return `<div>${uAvI(D, u, 38)}<div style="min-width:0"><time>${d.getDate()}.${d.getMonth() + 1}</time><p><b>${esc(tName(D, u))}</b> ${adds.map(([p]) => `+${esc(pOf(p).n)}`).join(", ")}${drops.length ? ` <span class="dim">${drops.map(([p]) => `−${esc(pOf(p).n)}`).join(", ")}</span>` : ""}</p></div></div>`; });
+  // ---- moves in the NBA (ESPN). The league's own moves are in "הליגה שלנו" only (30.11.2026: they were in both) ----
+  const nbaTx = (NEWS.tx || []).slice(0, 14);
   const nbaRows = nbaTx.map(t => { const tm = t.team || {}, ab = ESPN_TEAM[tm.abbreviation] || tm.abbreviation || "";
     return `<div>${tlI(ab)}<div style="min-width:0"><time>${agoTxt(t.date)}</time><p dir="auto">${esc(t.description)}</p></div></div>`; });
-  const mvRows = TF === "lg" ? lgRows : nbaRows, mvShow = NEWS.txMore ? mvRows : mvRows.slice(0, 6);
-  html.push(`<section class="blk s12" data-pt="arts" aria-label="מהלכים"><div class="bh"><h2>מהלכים</h2><span class="meta">בנבחרות ובליגה שלנו</span><span class="sp"></span><div class="seg"><button class="${TF === "nba" ? "on" : ""}" onclick="NEWS.txF='nba';renderNews()">NBA <span class="n" style="font-size:12px">${nbaTx.length}</span></button><button class="${TF === "lg" ? "on" : ""}" onclick="NEWS.txF='lg';renderNews()">הליגה <span class="n" style="font-size:12px">${lgTx.length}</span></button></div></div>
-    ${mvShow.length ? `<div class="lmvc">${mvShow.join("")}</div>` : `<p class="mut">${TF === "lg" ? "אין מהלכים בשבועיים האחרונים." : NEWS.tx ? "אין עסקאות אחרונות." : "טוען"}</p>`}
+  const mvRows = nbaRows, mvShow = NEWS.txMore ? mvRows : mvRows.slice(0, 6);
+  html.push(`<section class="blk s12" data-pt="arts" aria-label="מהלכים"><div class="bh"><h2>מהלכים בנבחרות</h2><span class="meta">חתימות ושחרורים מ-ESPN · המהלכים בליגה שלנו נמצאים ב"הליגה שלנו"</span></div>
+    ${mvShow.length ? `<div class="lmvc">${mvShow.join("")}</div>` : `<p class="mut">${NEWS.tx ? "אין עסקאות אחרונות." : "טוען"}</p>`}
     ${mvRows.length > 6 ? `<div style="text-align:center;margin-top:12px"><button class="btn" onclick="NEWS.txMore=!NEWS.txMore;renderNews()">${NEWS.txMore ? "פחות" : `עוד ${mvRows.length - 6} מהלכים`}</button></div>` : ""}</section>`);
 
   // ---- next week: who plays four times ----
@@ -1050,7 +1048,7 @@ function renderWatch(){
   if (xGate(out)) return;
   const X = seasonState();
   if (!X?.myR) { out.innerHTML = `<section class="blk s12"><p class="mut">הקבוצה שלך לא נמצאה בליגה הזאת.</p></section>`; return; }
-  const {me, plan, Wm} = X, html = [];
+  const {me, plan, Wm} = X, html = [ptabsHtml("watch")];
   const sgn = v => `${v >= 0 ? "+" : "−"}${f1(Math.abs(v))}`;
   const st = me.st.filter(Boolean), stIds = new Set(st.map(x => x.id));
   const live = x => x.g.some(g => g.live);
@@ -1086,12 +1084,12 @@ function renderWatch(){
   const h = open.find(todo) || open.find(x => !live(x) && (x.act === "lock" || x.act === "wait")) || open.find(x => !live(x)) || null;
   if (h) {
     const d = dec(h), thr = barOf(h), gap = h.lastFp != null && thr != null ? h.lastFp - thr : null, im = ifMiss(h);
-    html.push(`<section class="blk s12 whero ${d.k}" aria-label="ההחלטה הבאה"><div class="whrec"><small>המלצה</small>${esc(d.t)}</div><div class="whp"><img src="${PF(h.id)}" alt="" onerror="this.style.visibility='hidden'">${tlI(h.team)}</div>
+    html.push(`<section class="blk s12 whero ${d.k}" data-pt="dec" aria-label="ההחלטה הבאה"><div class="whrec"><small>המלצה</small>${esc(d.t)}</div><div class="whp"><img src="${PF(h.id)}" alt="" onerror="this.style.visibility='hidden'">${tlI(h.team)}</div>
       <div class="wht"><small class="wk">ההחלטה הבאה · עד ${esc(whenTxt(h))} · ${untilTxt(nextTip(h))}</small><b>${pName(h)}</b><small>${esc(h.team)} · ${(h.p.pos || []).join("/")} · המשחק הבא ${vsTxt(h)}${h.inj ? ` · <span class="chip ${isOut(h.inj) ? "red" : "amb"}">${esc(injTxt(h.inj))}</span>` : ""}</small>
         <p>${esc(why(h))}${im && im.flip ? ` אם יחמיץ את המשחק הבא, הסף יורד ל-${f1(im.miss)} וכדאי לנעול.` : ""}</p></div>
       <div class="whn"><div><small>ביד</small><span class="n">${h.lastFp != null ? f1(h.lastFp) : "·"}</span></div><div><small>${h.lastFp != null ? "סף נעילה" : "סף אחרי המשחק"}</small><span class="n mdl">${thr != null ? f1(thr) : "·"}</span></div><div><small>פער</small><span class="n ${gap == null ? "" : gap >= 0 ? "gd" : "lo"}">${gap == null ? "·" : sgn(gap)}</span></div><div><small>נשארו</small><span class="n">${h.left.length}<i>/${h.g.length}</i></span></div></div>
       <div class="whd">${wLockBtns(h, true)}</div></section>`);
-  } else html.push(`<section class="blk s12 whero none" aria-label="ההחלטה הבאה"><div class="wht"><small class="wk">ההחלטה הבאה</small><b>אין החלטה פתוחה השבוע</b><p>${nLocked} נעולים${nDone ? ` · ${nDone} סיימו את השבוע` : ""}. אין פותח שעוד משחק השבוע בלי נעילה.</p></div></section>`);
+  } else html.push(`<section class="blk s12 whero none" data-pt="dec" aria-label="ההחלטה הבאה"><div class="wht"><small class="wk">ההחלטה הבאה</small><b>אין החלטה פתוחה השבוע</b><p>${nLocked} נעולים${nDone ? ` · ${nDone} סיימו את השבוע` : ""}. אין פותח שעוד משחק השבוע בלי נעילה.</p></div></section>`);
 
   // ---- 2. every open decision, by when it is due ----
   const bar = (x, thr) => { if (x.lastFp == null || thr == null) return ""; const top = Math.max(thr, x.lastFp) * 1.12 || 1;
@@ -1109,7 +1107,7 @@ function renderWatch(){
   const prow = x => { const d = dec(x), thr = barOf(x);
     return `<div class="pfr wpr"><span class="pa">${hsI(x.id, 40)}${tlI(x.team)}</span><div class="tx"><b>${pName(x)}</b><small>${esc(whenTxt(x))} · ${vsTxt(x)} · נשארו ${x.left.length}${x.inj ? ` · ${esc(injTxt(x.inj))}` : ""}</small>${missNote(x)}${wLockBtns(x)}</div>
       <div class="wpv">${decChip(d)}<small class="n">${x.lastFp != null ? f1(x.lastFp) : "·"} / <span class="mdl">${thr != null ? f1(thr) : "·"}</span></small></div></div>`; };
-  const tbl = `<section class="blk s8 wdec" aria-label="ההחלטות השבוע"><div class="bh"><h2>ההחלטות השבוע</h2><span class="meta">${open.length} פתוחים · ${nLocked} נעולים${nDone ? ` · ${nDone} סיימו` : ""} · לפי שעת המשחק</span></div>
+  const tbl = `<section class="blk s8 wdec" data-pt="dec" aria-label="ההחלטות השבוע"><div class="bh"><h2>ההחלטות השבוע</h2><span class="meta">${open.length} פתוחים · ${nLocked} נעולים${nDone ? ` · ${nDone} סיימו` : ""} · לפי שעת המשחק</span></div>
     ${open.length ? `<div class="tsc dk-only"><table class="tb wtb"><thead><tr><th style="text-align:right">שחקן</th><th>עד</th><th>נשארו</th><th>ביד</th><th title="ניקוד שמעליו כדאי לנעול">סף</th><th>פער</th><th>מה לעשות</th></tr></thead><tbody>${open.map(trow).join("")}</tbody></table></div>
       <div class="plist ph-only">${open.map(prow).join("")}</div>` : `<p class="wok">${xi("check", 16)}כל הפותחים נעולים או סיימו את השבוע.</p>`}
     <div class="note">סף = הניקוד שמעליו נועלים, לפי המשחקים שנשארו לו. "אם יחמיץ" = הסף אם יפספס את המשחק הקרוב.</div></section>`;
@@ -1131,37 +1129,9 @@ function renderWatch(){
     ${fixes.map(f => `<div class="lli wfx">${f.x ? hsI(f.x.id, 36) : `<span class="wfi">${xi("alert", 16)}</span>`}<div><b>${esc(f.t)}</b><small>${esc(f.s)}</small></div></div>`).join("")}
     ${!(plan && plan.ins.length) && !fixes.length ? `<p class="wok">${xi("check", 16)}ההרכב מסודר${slateTxt ? `. ${nTonight} מהפותחים שלך משחקים ${slateTxt === "הלילה" ? "הלילה" : `ב-${slateTxt}`}` : ""}.</p>` : ""}</section>`;
 
-  // ---- 4. pick-ups that pay this week ----
-  const moves = bestSwaps(X, 3, true).filter(r => r.thisWeek >= 0.1);
-  const swaps = `<section class="blk" aria-label="החלפות השבוע"><div class="bh"><h2>החלפות השבוע</h2><span class="sp"></span><a href="#" onclick="setTab('fa');return false">לשוק ←</a></div>
-    ${moves.map(r => `<div class="lli wsw"><span class="pa">${hsI(r.c.p.id, 40)}${tlI(r.c.team)}</span><div><b>${nameLink(r.c.p)}</b><small>במקום ${esc(r.d.p.n)}${r.missGain != null ? ` · אם יחמיץ משחק ${sgn(r.missGain)}` : ""}</small></div><div class="wsg"><span class="n gd">${sgn(r.thisWeek)}</span><small>השבוע · הבא ${sgn(r.nextWeek)}</small></div></div>`).join("")
-      || `<p class="wok dim">${X.D.txOk === false ? "נתוני ההעברות חסרים כרגע." : "אין החלפה שמוסיפה עשירית נקודה ומעלה השבוע."}</p>`}</section>`;
-
-  // ---- 5. free players whose minutes rise while a teammate is out ----
-  const roles = [];
-  const absent = B.players.filter(p => isOut(injOf(p.id)));
-  for (const c of X.fa.list.filter(c => c.role).sort((a, b) => b.role.delta - a.role.delta)) {
-    const games = seasonLog(c.p.id).filter(g => g[6] === c.team);
-    for (const mate of absent.filter(p => teamOf(p.id) === c.team && p.id !== c.p.id)) {
-      const seen = seasonLog(mate.id).filter(g => g[6] === c.team);
-      if (!seen.length) continue;
-      const dates = new Set(seen.map(g => g[0]));
-      const sample = games.filter(g => g[0] >= seen[0][0]);
-      const withMate = sample.filter(g => dates.has(g[0])), without = sample.filter(g => !dates.has(g[0]));
-      if (withMate.length < 2 || without.length < 2) continue;
-      const mins = rows => mean(rows.map(g => g[3] / 60));
-      roles.push({c, mate, w: mins(withMate), nw: withMate.length, wo: mins(without), nwo: without.length});
-      break;
-    }
-    if (roles.length === 3) break;
-  }
-  const rolesB = `<section class="blk" aria-label="מי מקבל יותר דקות"><div class="bh"><h2>מי מקבל יותר דקות</h2><span class="sp"></span><a href="#" onclick="openRoleMarket();return false">לכל השינויים ←</a></div><p class="wsub">פנויים שמשחקים יותר כשחבר קבוצה בחוץ</p>
-    ${roles.length ? `<div class="wrl">${roles.map(o => { const dm = o.wo - o.w; return `<article class="wrc"><div class="wrh"><span class="pa">${hsI(o.c.p.id, 48)}${tlI(o.c.team)}</span><div class="tx"><b>${nameLink(o.c.p)}</b><small>${esc(o.c.team)} · ${(o.c.p.pos || []).join("/")} · ערך <span class="n">${f1(o.c.val)}</span></small></div></div>
-      <div class="wrm"><div><small>עם ${esc(surname(o.mate.n))} · ${o.nw} הופעות</small><span class="n">${f1(o.w)}</span></div><span class="wra">${xi("chev", 16)}</span><div><small>בלעדיו · ${o.nwo} הופעות</small><span class="n">${f1(o.wo)}</span></div><div class="wrd"><small>דקות</small><span class="n ${dm >= 0 ? "gd" : "lo"}">${sgn(dm)}</span></div></div>
-      <small class="wrw"><span class="chip red">${esc(injTxt(injOf(o.mate.id)))}</span> ${esc(o.mate.n)}${espnInjOf(o.mate.id)?.ret ? ` · חוזר ${ijDate(espnInjOf(o.mate.id).ret)}` : ""}</small></article>`; }).join("")}</div>`
-      : `<p class="wok dim">אין כרגע עליית דקות עם מספיק הופעות להשוואה.</p>`}</section>`;
-  html.push(tbl, `<div class="side s4 wside">${lineup}${swaps}${rolesB}</div>`);
+  html.push(tbl, `<div class="side s4 wside" data-pt="dec">${lineup}</div>`, ...lockBoardHtml(X));
   out.innerHTML = html.join("");
+  applyPT(out, "watch");
 }
 
 // ---------- "שחקנים ופציעות" (Nati, 25.11.2026) ----------
