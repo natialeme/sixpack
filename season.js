@@ -781,7 +781,10 @@ function skipLock(key, wait){
   const ev = parseLockEvent(key); if (!ev) return;
   ackOf()[key] = Date.now();
   const skip = `missed|${key}`, name = pOf(ev.id).n;
+  S.lockMiss = S.lockMiss || {};
+  if (wait) delete S.lockMiss[key]; else S.lockMiss[key] = Date.now();    // a miss, kept apart from a wait (30.11.2026)
   S.lockOut = (S.lockOut || []).filter(k => k !== skip); S.lockOut.push(skip); save();
+  if (!wait) toast(`${name}: סומן שפוספס. התזכורות על המשחק הזה נעצרו`);
   if (wait) toast(`${name}: לא נועלים. אחרי המשחק הבא שלו הרף נבדק שוב${lockTopic() ? "" : ". כדי שגם הטלפון יפסיק להזכיר, מחברים את ערוץ ההתראות בהגדרות"}`);
   flushLocks();
   refreshAlerts(); rerenderSeason();

@@ -293,7 +293,8 @@ function renderWeek(){
     const hurtOut = hurt.filter(x => isOut(x.inj)), hurtSt = hurt.filter(x => me.st.includes(x) && !x.locked && isOut(x.inj));
     const rets = hurt.map(x => ({x, r: (espnInjOf(x.id) || {}).ret})).filter(o => o.r).sort((a, b) => a.r.localeCompare(b.r));
     const alerts = openAlerts().length;
-    const row = (ic, k, t, s, go, cls = "") => `<button type="button" class="whub-r${cls}" onclick="${go}"><span class="ic">${xi(ic, 18)}</span><span class="tx"><small class="k">${k}</small><b>${t}</b><small>${s}</small></span>${xi("chev", 16)}</button>`;
+    const HC = {lock: "c-lock", swap: "c-line", userplus: "c-fa", shield: "c-inj", bell: "c-bell"};
+    const row = (ic, k, t, s, go, cls = "") => `<button type="button" class="whub-r ${HC[ic]}${cls}" onclick="${go}"><span class="ic">${xi(ic, 18)}</span><span class="tx"><small class="k">${k}</small><b>${t}</b><small>${s}</small></span>${xi("chev", 16)}</button>`;
     html.push(`<section class="blk s4 whub" data-pt="now" aria-label="מה מחכה לך"><div class="bh"><h2>מה מחכה לך</h2><span class="meta">הפרטים בכל טאב</span></div>
       ${row("lock", "נעילות", toLock.length ? `${toLock.length === 1 ? "נעילה אחת" : `${toLock.length} נעילות`} עכשיו` : open.length ? `${open.length} פתוחים, אין מה לנעול כרגע` : "כל הפותחים נעולים או סיימו",
         nx ? `הבא: ${esc(surname(nx.p.n))} · ${esc(when(nx))}` : `${st.filter(x => x.locked).length} נעולים מתוך ${SLOTS.length}`, "setTab('watch')", toLock.length ? " hot" : "")}
@@ -1023,7 +1024,7 @@ async function cardLog(p, season){
 
 // a second press on "מחכה" takes the choice back (here only: the phone already got its "missed" notice)
 function unwaitLock(key){
-  delete ackOf()[key];
+  delete ackOf()[key]; if (S.lockMiss) delete S.lockMiss[key];
   S.lockOut = (S.lockOut || []).filter(k => k !== `missed|${key}`); save();
   refreshAlerts(); rerenderSeason();
 }
@@ -1063,8 +1064,16 @@ function renderWatch(){
   const dec = x => live(x) ? {k: "live", t: "משחק עכשיו"} : x.uncertain || x.pending ? {k: "chk", t: "לבדוק ב-Sleeper"}
     : x.act === "lock" ? {k: "lock", t: "לנעול"} : x.act === "wait" ? {k: "wait", t: "לחכות"}
     : x.act === "out" ? {k: "out", t: "להוציא מההרכב"} : x.act === "ahead" ? {k: "ahead", t: "עוד לא שיחק"} : {k: "", t: ""};
-  const w = X.D.week, lkKey = x => `lock|${w}|${x.id}|${x.lastDate}`, waited = x => !!x.lastDate && !!ackOf()[lkKey(x)];
-  const wLockBtns = (x, big) => x.lastFp == null || x.locked || !x.lastDate || live(x) ? "" : `<div class="wlk${big ? " big" : ""}"><button type="button" class="btn lk" onclick="toggleLock('${x.id}')">${xi("lock", 13)}נעלתי</button><button type="button" class="btn wt${waited(x) ? " on" : ""}" onclick="${waited(x) ? "unwaitLock" : "skipLock"}('${lkKey(x)}'${waited(x) ? "" : ",1"})" aria-pressed="${waited(x)}" title="${waited(x) ? "לחיצה מבטלת" : "לא נועלים עכשיו. אחרי המשחק הבא הסף נבדק שוב"}">${waited(x) ? xi("check", 13) : ""}${big && !waited(x) ? "לא נועל, מחכה" : "מחכה"}</button></div>`;
+  // three answers to a lock (30.11.2026, Nati: "צריך שיהיה אופציה גם לפספסתי"): נעלתי, מחכה, פספסתי. מחכה and פספסתי both
+  // stop this game's reminders (skipLock); a miss is kept apart in S.lockMiss. While his next game is on, only פספסתי is left.
+  const w = X.D.week, lkKey = x => `lock|${w}|${x.id}|${x.lastDate}`;
+  const missed = x => !!x.lastDate && !!(S.lockMiss || {})[lkKey(x)], waited = x => !!x.lastDate && !!ackOf()[lkKey(x)] && !missed(x);
+  const wLockBtns = (x, big) => {
+    if (x.lastFp == null || x.locked || !x.lastDate) return "";
+    const k = lkKey(x), ms = `<button type="button" class="btn ms${missed(x) ? " on" : ""}" onclick="${missed(x) ? `unwaitLock('${k}')` : `skipLock('${k}')`}" aria-pressed="${missed(x)}" title="${missed(x) ? "לחיצה מבטלת" : "לא הספקתי לנעול לפני המשחק הבא. התזכורות על המשחק הזה נעצרות"}">${missed(x) ? xi("check", 13) : ""}פספסתי</button>`;
+    if (live(x)) return `<div class="wlk${big ? " big" : ""}">${ms}</div>`;
+    return `<div class="wlk${big ? " big" : ""}"><button type="button" class="btn lk" onclick="toggleLock('${x.id}')">${xi("lock", 13)}נעלתי</button><button type="button" class="btn wt${waited(x) ? " on" : ""}" onclick="${waited(x) ? "unwaitLock" : "skipLock"}('${k}'${waited(x) ? "" : ",1"})" aria-pressed="${waited(x)}" title="${waited(x) ? "לחיצה מבטלת" : "לא נועלים עכשיו. אחרי המשחק הבא הסף נבדק שוב"}">${waited(x) ? xi("check", 13) : ""}${big && !waited(x) ? "לא נועל, מחכה" : "מחכה"}</button>${ms}</div>`;
+  };
   const decChip = d => d.k ? `<span class="wrec ${d.k}"><i></i>${d.t}</span>` : "";
   // an injured starter who already scored: the bar if he plays all his games and the bar if he misses one (the old "פציעות בהרכב")
   const ifMiss = x => { if (!x.inj || x.lastFp == null || !x.left.length) return null; const miss = x.V[Math.max(0, x.left.length - 1)], fit = x.V[x.left.length]; return {miss, fit, flip: x.lastFp >= miss && x.lastFp < fit}; };
