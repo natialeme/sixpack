@@ -577,7 +577,7 @@ function renderFA(){
     const slotCell = s => {
       const nm = s.x ? esc(surname(s.x.p.n)) : "ריקה";
       const st = s.open ? `<span class="n">${f1(s.bar)}</span><small>${s.x && s.x.tonight ? "רף · משחק הלילה" : "רף"}</small>` : `<span class="n">${f1(s.val)}</span><small>${s.why === "locked" ? "נעול" : s.why === "playing" ? "משחק עכשיו" : "ממתין לאישור"}</small>`;
-      return `<div class="${s.open ? "op" : "cl"}"><b>${esc(s.slot)}</b><em>${nm}</em>${st}</div>`; };
+      return `<div class="${s.open ? "op" : "cl"}">${s.x ? hsI(s.x.id, 34) : `<span class="hs0"></span>`}<b>${esc(s.slot)}</b><em>${nm}</em>${st}</div>`; };
     const strip = `<div class="sstrip" aria-label="הרף של כל משבצת">${ST.slots.map(slotCell).join("")}</div>`;
     const top = ST.list.slice(0, F.stMore ? 25 : 8);
     const tipTxt = r => r.tip ? ilTime(r.tip, false) : "";
@@ -596,9 +596,12 @@ function renderFA(){
       : `<div class="tsc dk-only"><table class="tb lfa lst"><thead><tr><th style="text-align:right">שחקן</th><th>למשבצת</th><th title="הסטרים נספר רק אם הוא עובר את הרף: מה שהמשבצת תהיה שווה בלעדיו, כולל המשחק שהשחקן שיושב שם מפסיד הלילה">רף</th><th title="הסיכוי שהמשחק שלו הלילה עובר את הרף, כולל הסיכוי שלא ישחק">לעבור</th><th>20+</th><th>25+</th><th title="תחזית לניקוד במשחק הלילה">תחזית</th><th title="ממוצע הדקות בשלושת המשחקים האחרונים">דקות</th><th title="כמה נקודות ההרמה מוסיפה בממוצע לניקוד השבועי">רווח צפוי</th></tr></thead><tbody>${top.map(rowS).join("")}</tbody></table></div>
         <div class="plist ph-only">${top.map(prowS).join("")}</div>
         ${ST.list.length > top.length ? `<div style="text-align:center;margin-top:10px"><button class="btn" onclick="SEA.fa.stMore=true;renderFA()">עוד ${ST.list.length - top.length} שחקנים</button></div>` : ""}`;
-    main.push(`<section class="blk" data-pt="stream" aria-label="סטרים ${esc(day)}"><div class="bh"><h2>סטרים ${esc(day)}</h2><span class="meta">${ST.first ? `המשחק הראשון ב-${ilTime(ST.first, false)} · ` : ""}להרים לפני שהמשחק שלו מתחיל</span></div>
-      ${strip}${warn}${body}
-      <p class="note">${dropTxt} רווח צפוי: כמה המשחק שלו הלילה מוסיף בממוצע מעל הרף של המשבצת, אחרי שמורידים את מה שהשחקן שיושב שם מפסיד. הסיכויים כוללים את הסיכוי שלא ישחק. נועלים אותו רק אם עבר את הרף.</p></section>`);
+    // folds to its header and one line (Nati, 05.12.2026); the choice is saved
+    const fold = !!S.stFold, best = ST.list[0];
+    const sum = fold ? `${ST.open.length} משבצות פתוחות${best ? ` · הכי טוב: ${esc(best.c.p.n)} ${best.gain >= 0.05 ? "+" + f1(best.gain) : "0"}` : ""}` : `${ST.first ? `המשחק הראשון ב-${ilTime(ST.first, false)} · ` : ""}להרים לפני שהמשחק שלו מתחיל`;
+    main.push(`<section class="blk sfold${fold ? " folded" : ""}" data-pt="stream" aria-label="סטרים ${esc(day)}"><div class="bh"><h2>סטרים ${esc(day)}</h2><span class="meta">${sum}</span><span class="sp"></span><button type="button" class="ltog" onclick="S.stFold=!S.stFold;save();renderFA()" aria-expanded="${!fold}">${fold ? "לפתוח" : "לקפל"} ${xi("chev", 14)}</button></div>
+      ${fold ? "" : `${strip}${warn}${body}
+      <p class="note">${dropTxt} רווח צפוי: כמה המשחק שלו הלילה מוסיף בממוצע מעל הרף של המשבצת, אחרי שמורידים את מה שהשחקן שיושב שם מפסיד. הסיכויים כוללים את הסיכוי שלא ישחק. נועלים אותו רק אם עבר את הרף.</p>`}</section>`);
   }
 
   // ---- the best swap: one hero, the other swaps behind its numbers ----

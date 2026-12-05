@@ -1007,3 +1007,14 @@ body.app2 aside.rail #bellBtn svg.i{color:var(--c-bell)}
 @media (max-width:1100px){.sx .sstrip{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media (max-width:600px){.sx .sstrip{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:600px){.sx .sstrip{gap:4px;margin-bottom:8px}.sx .sstrip>div{padding:4px 7px}.sx .sstrip em{font-size:11.5px}.sx .sstrip .n{font-size:15px;margin-top:0}.sx .sstrip small{font-size:10.5px}}
+/* 05.12.2026: a photo in each slot, and the block folds */
+.sx .sstrip>div{display:grid;grid-template-columns:34px minmax(0,1fr);column-gap:8px;align-items:center}
+.sx .sstrip>div>.hs,.sx .sstrip .hs0{grid-row:1;width:34px;height:34px;border-radius:50%;object-fit:cover;object-position:top;background:var(--s2)}
+.sx .sstrip>div.cl>.hs{opacity:.55;filter:grayscale(.6)}
+.sx .sstrip>div>b{grid-column:2}
+.sx .sstrip>div>em,.sx .sstrip>div>.n,.sx .sstrip>div>small{grid-column:1/-1}
+.sx .sstrip>div>em{margin-top:4px}
+.sx .sfold .ltog svg{transition:transform .15s}
+.sx .sfold:not(.folded) .ltog svg{transform:rotate(180deg)}
+.sx .sfold.folded .bh{margin-bottom:0}
+@media (max-width:600px){.sx .sstrip>div{grid-template-columns:28px minmax(0,1fr);column-gap:6px}.sx .sstrip>div>.hs,.sx .sstrip .hs0{width:28px!important;height:28px!important}}
