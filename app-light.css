@@ -993,3 +993,17 @@ body.app2 aside.rail #bellBtn svg.i{color:var(--c-bell)}
 }
 .sx .wmr .tx b small{display:inline}
 .sx .wmr .tx>small{display:block;white-space:normal;overflow:visible;text-overflow:clip}
+/* "סטרים הלילה" (05.12.2026): the bar of each starting slot, then who to add for one game */
+.sx .sstrip{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:6px;margin:0 0 14px}
+.sx .sstrip>div{border:1px solid var(--ln);border-radius:8px;padding:6px 8px;background:var(--s1,var(--bg));min-width:0}
+.sx .sstrip>div.cl{background:var(--s2);color:var(--tx3)}
+.sx .sstrip b{display:block;font:700 12px Rubik,sans-serif;color:var(--tx2)}
+.sx .sstrip em{display:block;font-style:normal;font-size:12.5px;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sx .sstrip .n{display:block;font:700 17px Rubik,sans-serif;color:var(--model);margin-top:2px}
+.sx .sstrip .cl .n{color:var(--tx3);font-weight:600}
+.sx .sstrip small{display:block;font-size:11px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sx .lst td.sin b{display:block;font:700 13px Rubik,sans-serif}
+.sx .lst td.sin small{display:block;font-size:12px;color:var(--tx3);white-space:nowrap}
+@media (max-width:1100px){.sx .sstrip{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media (max-width:600px){.sx .sstrip{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:600px){.sx .sstrip{gap:4px;margin-bottom:8px}.sx .sstrip>div{padding:4px 7px}.sx .sstrip em{font-size:11.5px}.sx .sstrip .n{font-size:15px;margin-top:0}.sx .sstrip small{font-size:10.5px}}

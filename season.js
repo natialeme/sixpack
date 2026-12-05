@@ -742,6 +742,65 @@ function bestSwaps(X, n = 3, weekly = false){
   });
 }
 
+// ---------- "סטרים הלילה" (05.12.2026) ----------
+// Nati's nightly play: add a free player whose team plays tonight, hoping for one big game to lock. In Lock-in a pickup
+// is worth only what his one game adds over the slot he takes, so each open starting slot gets a bar:
+//   bar  = what the slot ends at if the stream takes it tonight (the starter loses tonight's game if he plays, keeps the rest)
+//   base = what the slot ends at with no stream (the starter's exp)
+//   gain = q·E[max(S, bar)] + (1−q)·bar − base, S ~ Normal(mu, sd) his score tonight, q = chance he plays
+// mu = the blended mean (blendM), averaged with Sleeper's projection for tonight when there is one (as in pState); sd =
+// the model's spread pulled toward his own games' spread. The stream is locked when S beats the bar, so only that game
+// counts: a later game he plays is ignored (a conservative value). Locked, pending or playing slots are closed.
+const STREAM_SD_K = 4;        // how many games the model's spread counts for against his own games' spread
+function streamTonight(X){
+  const {D, Wm, me, fa} = X, now = ASOF ? dObj(ASOF).getTime() : Date.now();
+  const slate = Wm.dates.find(d => d >= Wm.today && Object.entries(Wm.byTeam).some(([t, a]) => a.some(g => g.date === d && !g.done && !g.live && tipAt(t, d) > now)));
+  if (!slate) return null;
+  const sdOf = (sd, scores) => { const n = scores.length; if (n < 3) return sd; const mu = mean(scores), v = mean(scores.map(s => (s - mu) ** 2)) * n / (n - 1);
+    return Math.sqrt((STREAM_SD_K * sd * sd + n * v) / (STREAM_SD_K + n)); };
+  const slots = me.st.map((x, i) => {
+    const slot = SLOTS[i];
+    if (!x) return {i, slot, x, open: true, bar: 0, base: 0};
+    if (x.locked) return {i, slot, x, open: false, why: "locked", val: x.pts || 0};
+    if (x.pending || x.uncertain) return {i, slot, x, open: false, why: "pending", val: x.pts || 0};
+    if (x.g.some(g => g.live) || x.g.some(g => g.date === slate && (g.done || tipAt(x.team, slate) <= now))) return {i, slot, x, open: false, why: "playing", val: x.pts || 0};
+    const tonight = x.left[0] && x.left[0].date === slate && !isOut(x.inj);
+    let bar = x.exp;
+    if (tonight) { const k = Math.max(0, x.k - 1), v = x.V[k] || 0; bar = x.lastFp != null ? Math.max(x.lastFp, v) : v; }
+    return {i, slot, x, open: true, bar, base: x.exp, tonight};
+  });
+  const open = slots.filter(s => s.open);
+  const list = [];
+  fa.list.forEach(c => {
+    if (c.dates[0] !== slate || isOut(c.inj) || c.p.stub) return;
+    const pj = (Wm.pj[c.p.id] || []).find(r => r.date === slate);
+    if (pj && !(pj.min > 0) && !ASOF) return;                  // Sleeper projects no minutes tonight
+    const s = pState(c.p.id, Wm, null, D.week);
+    const mu = pj && pj.min > 0 && !ASOF ? (s.m + pj.fp) / 2 : s.m;
+    const sd = Math.max(3, sdOf(s.sd, c.form.scores));
+    const q = playQ(c.p.id, c.team, Wm) * (c.inj && /^(questionable|gtd|day-to-day)$/i.test(c.inj.s) ? 0.6 : 1);
+    const above = t => q * (1 - Phi((t - mu) / sd));
+    let best = null;
+    open.forEach(o => {
+      if (!elig(c.p, o.slot)) return;
+      const z = (mu - o.bar) / sd, E = q * (o.bar + (mu - o.bar) * Phi(z) + sd * phi(z)) + (1 - q) * o.bar, gain = E - o.base;
+      if (!best || gain > best.gain) best = {o, gain};
+    });
+    if (!best) return;
+    const g = (Wm.byTeam[c.team] || []).find(x => x.date === slate), tp = tipOf(c.team, slate);
+    list.push({c, mu, sd, q, p20: above(20), p25: above(25), pBeat: above(best.o.bar), slot: best.o, gain: best.gain, opp: g ? g.opp : "", home: g ? g.home : false, tip: tp && tp.t ? tp.t : 0});
+  });
+  list.sort((a, b) => b.gain - a.gain || b.p25 - a.p25);
+  // a full roster needs a bench spot first: the bench player worth least over the season (adjL), never a starter (a
+  // locked score stays with its slot only while he is on the roster). Done for the week breaks a near tie only: a star
+  // out this week is still not the one to let go (05.12.2026: the first version offered Kawhi Leonard).
+  const spots = D.lg.roster_positions.filter(p => p !== "IR").length, used = (X.myR.players || []).length - (X.myR.reserve || []).length;
+  const drop = used < spots ? null : me.bench.filter(x => !x.p.stub).map(x => ({x, done: !x.left.length, v: adjL(x.p)}))
+    .sort((a, b) => (Math.abs(a.v - b.v) < 1 ? b.done - a.done : 0) || (a.v - b.v))[0] || null;
+  const first = Math.min(...Object.keys(Wm.byTeam).filter(t => (Wm.byTeam[t] || []).some(g => g.date === slate && !g.done)).map(t => tipAt(t, slate)));
+  return {slate, slots, open, list, drop, first: Number.isFinite(first) ? first : null};
+}
+
 // the closest move under the bar, for the "nothing worth it" message; call after bestSwaps
 
 

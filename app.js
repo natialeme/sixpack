@@ -139,7 +139,7 @@ PHONE.addEventListener("change", () => { if (typeof rerenderSeason === "function
 const PT = {
   week: [["now", "השבוע"], ["season", "העונה"]],
   watch: [["dec", "החלטות"], ["board", "הלוח"], ["vs", "היריב"]],
-  fa: [["swap", "החלפות"], ["free", "פנויים"], ["mine", "הסגל שלי"]],
+  fa: [["stream", "הלילה"], ["swap", "החלפות"], ["free", "פנויים"], ["mine", "הסגל שלי"]],
   live: [["mu", "מאצ'אפים"], ["tbl", "טבלה"], ["mv", "מהלכים"]],
   news: [["games", "משחקים"], ["arts", "כתבות"], ["next", "שבוע הבא"]],
   inj: [["mine", "שלך"], ["back", "חוזרים"], ["opp", "הזדמנויות"], ["lg", "בליגה"]],
@@ -570,6 +570,37 @@ function renderFA(){
   const sw = bestSwaps(X, 4);
   const main = [];
 
+  // ---- "סטרים הלילה" (05.12.2026): who to add for one big game tonight, against the bar of the slot he takes ----
+  const ST = streamTonight(X);
+  if (ST) {
+    const pc = v => `${Math.round(v * 100)}%`, day = ST.slate === X.Wm.today ? "הלילה" : `ב-${dLbl(ST.slate)}`;
+    const slotCell = s => {
+      const nm = s.x ? esc(surname(s.x.p.n)) : "ריקה";
+      const st = s.open ? `<span class="n">${f1(s.bar)}</span><small>${s.x && s.x.tonight ? "רף · משחק הלילה" : "רף"}</small>` : `<span class="n">${f1(s.val)}</span><small>${s.why === "locked" ? "נעול" : s.why === "playing" ? "משחק עכשיו" : "ממתין לאישור"}</small>`;
+      return `<div class="${s.open ? "op" : "cl"}"><b>${esc(s.slot)}</b><em>${nm}</em>${st}</div>`; };
+    const strip = `<div class="sstrip" aria-label="הרף של כל משבצת">${ST.slots.map(slotCell).join("")}</div>`;
+    const top = ST.list.slice(0, F.stMore ? 25 : 8);
+    const tipTxt = r => r.tip ? ilTime(r.tip, false) : "";
+    const who = r => `<div class="pl">${hsI(r.c.p.id, 40)}<div><b>${nameLink(r.c.p)}</b>${r.c.inj ? ` <span class="chip amb" style="line-height:18px">${esc(injTxt(r.c.inj))}</span>` : ""}${faWhy(r.c).slice(0, 2).map(t => ` <span class="chip" style="line-height:18px">${esc(t)}</span>`).join("")}<small>${esc(r.c.team)} מול ${esc(r.opp)}${tipTxt(r) ? ` · ${tipTxt(r)}` : ""} · ${(r.c.p.pos || []).join("/")}</small></div></div>`;
+    const into = r => `<b>${esc(r.slot.slot)}</b><small>${r.slot.x ? `במקום ${esc(surname(r.slot.x.p.n))}` : "משבצת ריקה"}</small>`;
+    const gainTxt = g => g >= 0.05 ? `<span class="gpv">+${f1(g)}</span>` : `<span class="gpv lo">${g < -0.05 ? "−" + f1(-g) : "0"}</span>`;
+    const minOf = r => r.c.actualMin && r.c.actualMin.average != null ? Math.round(r.c.actualMin.average) : "·";
+    const rowS = r => `<tr><td style="text-align:right">${who(r)}</td><td class="sin">${into(r)}</td><td class="num">${f1(r.slot.bar)}</td><td class="num b">${pc(r.pBeat)}</td><td class="num">${pc(r.p20)}</td><td class="num">${pc(r.p25)}</td><td class="num pj">${f1(r.mu)}</td><td class="num">${minOf(r)}</td><td class="num">${gainTxt(r.gain)}</td></tr>`;
+    const prowS = r => `<div class="pfr"><span class="pa">${hsI(r.c.p.id, 40)}${tlI(r.c.team)}</span><div class="tx"><b>${nameLink(r.c.p)}</b><small>${esc(r.slot.slot)} · רף <span class="n">${f1(r.slot.bar)}</span> · <span class="n">${pc(r.pBeat)}</span> לעבור · 25+ <span class="n">${pc(r.p25)}</span></small></div><div class="val"><span class="n">${r.gain >= 0.05 ? "+" + f1(r.gain) : "0"}</span><small class="lo">רווח צפוי</small></div></div>`;
+    const dropTxt = !ST.drop ? `יש מקום פנוי בסגל, אין צורך לשחרר.` : `כדי להרים צריך לפנות מקום: <b>${esc(ST.drop.x.p.n)}</b> (ספסל · ערך ${f1(ST.drop.v)}${ST.drop.done ? " · נגמרו לו המשחקים השבוע" : ""}), החלש בספסל. אף פעם לא מי שנעול.`;
+    // the stream is one night, the drop is for good: say so when the one going out is worth more over the season
+    const costly = ST.drop && top.length && ST.drop.v > top[0].c.val + 2;
+    const warn = costly ? `<div class="ltmi"><span>${xi("alert", 15)} <b>${esc(ST.drop.x.p.n)}</b> שווה לאורך העונה <span class="n">${f1(ST.drop.v)}</span>, הסטרים הכי טוב <span class="n">${f1(top[0].c.val)}</span>. לשחרר אותו בשביל לילה אחד עולה יותר ממה שזה מוסיף, אלא אם הרווח הצפוי גדול.</span></div>` : "";
+    const body = !ST.open.length ? `<p class="mut">כל המשבצות נעולות או כבר משחקות. סטרים ${esc(day)} לא יוסיף נקודות השבוע.</p>`
+      : !top.length ? `<p class="mut">אין שחקן פנוי שמשחק ${esc(day)} ויכול להיכנס למשבצת פתוחה.</p>`
+      : `<div class="tsc dk-only"><table class="tb lfa lst"><thead><tr><th style="text-align:right">שחקן</th><th>למשבצת</th><th title="הסטרים נספר רק אם הוא עובר את הרף: מה שהמשבצת תהיה שווה בלעדיו, כולל המשחק שהשחקן שיושב שם מפסיד הלילה">רף</th><th title="הסיכוי שהמשחק שלו הלילה עובר את הרף, כולל הסיכוי שלא ישחק">לעבור</th><th>20+</th><th>25+</th><th title="תחזית לניקוד במשחק הלילה">תחזית</th><th title="ממוצע הדקות בשלושת המשחקים האחרונים">דקות</th><th title="כמה נקודות ההרמה מוסיפה בממוצע לניקוד השבועי">רווח צפוי</th></tr></thead><tbody>${top.map(rowS).join("")}</tbody></table></div>
+        <div class="plist ph-only">${top.map(prowS).join("")}</div>
+        ${ST.list.length > top.length ? `<div style="text-align:center;margin-top:10px"><button class="btn" onclick="SEA.fa.stMore=true;renderFA()">עוד ${ST.list.length - top.length} שחקנים</button></div>` : ""}`;
+    main.push(`<section class="blk" data-pt="stream" aria-label="סטרים ${esc(day)}"><div class="bh"><h2>סטרים ${esc(day)}</h2><span class="meta">${ST.first ? `המשחק הראשון ב-${ilTime(ST.first, false)} · ` : ""}להרים לפני שהמשחק שלו מתחיל</span></div>
+      ${strip}${warn}${body}
+      <p class="note">${dropTxt} רווח צפוי: כמה המשחק שלו הלילה מוסיף בממוצע מעל הרף של המשבצת, אחרי שמורידים את מה שהשחקן שיושב שם מפסיד. הסיכויים כוללים את הסיכוי שלא ישחק. נועלים אותו רק אם עבר את הרף.</p></section>`);
+  }
+
   // ---- the best swap: one hero, the other swaps behind its numbers ----
   if (sw.length) {
     const i = (F.swI || 0) % sw.length, s = sw[i], c = s.c, d = s.d;
@@ -659,7 +690,7 @@ function renderFA(){
       : `<div class="lcards dk-only">${shown.map(cardV).join("") || `<p class="mut">אין שחקנים שמתאימים לסינון</p>`}</div>`}
     ${total > shown.length ? `<div style="text-align:center;margin-top:10px"><button class="btn" onclick="SEA.fa.more=true;renderFA()">עוד ${total - shown.length} שחקנים</button></div>` : ""}
     <p class="note">ערך מחושב לשלוש הזדמנויות נעילה לפי הניקוד מהופעות העונה. בהמלצת החלפה משווים את מספר המשחקים שנותרו ואת הממוצעים בפועל של שני השחקנים. פער = מול השחקן הכי חלש אצלך. דקות בפועל: ממוצע עד שלושת המשחקים האחרונים, ללא משחקי היום; בסוגריים ההפרש מתחזית קדם העונה. ↑ = עלייה של 5 דקות ומעלה אחרי 3 משחקים. * = נתוני עבר חסרים. הסימון אינו משנה את הדירוג.</p></section>`);
-  html.push(`<div class="lstack" data-pt="swap free">${main.join("")}</div>`);
+  html.push(`<div class="lstack" data-pt="stream swap free">${main.join("")}</div>`);
 
   // ---- my roster, weakest first, and what Sleeper adds: stay beside the table while it scrolls ----
   // the injury blocks (back from injury, openings) moved to "שחקנים ופציעות" (25.11.2026)
