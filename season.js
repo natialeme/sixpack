@@ -51,11 +51,29 @@ function playQ(id, team, Wm){
   const log = seasonLog(id), seen = new Set(log.map(g => (Wm.dWeek || {})[g[0]]).filter(Boolean)), T = (Wm.tWk || {})[team] || {};
   return playRate(log.length, [...seen].reduce((a, w) => a + (T[w] || 0), 0));
 }
+// q: one chance for every game, or a list lined up with means (one per game still to come, 11.12.2026)
 function lockV(m, sd, n = 6, means = [], q = 1){
-  const V = [0, q * (means.at(-1) ?? m)];
-  for (let k = 2; k <= n; k++) { const c = V[k - 1], mu = means.at(-k) ?? m, z = (mu - c) / sd; V.push((1 - q) * c + q * (mu * Phi(z) + sd * phi(z) + c * (1 - Phi(z)))); }
+  const qk = k => Array.isArray(q) ? (q.at(-k) ?? 1) : q;
+  const V = [0, qk(1) * (means.at(-1) ?? m)];
+  for (let k = 2; k <= n; k++) { const c = V[k - 1], mu = means.at(-k) ?? m, z = (mu - c) / sd, p = qk(k); V.push((1 - p) * c + p * (mu * Phi(z) + sd * phi(z) + c * (1 - Phi(z)))); }
   return V;
 }
+// per-game chance to play (11.12.2026): the second night of a back-to-back (regulars played 0.787 vs 0.836 in 2024), and
+// the next game when he is questionable / day-to-day (as in streamTonight). Same as game_q() in week_report.py.
+const B2B_Q = 0.94, GTD_Q = 0.6;
+const isGtd = i => !!i && /^(questionable|gtd|day-to-day|dtd)$/i.test(i.s);
+let TEAM_DAYS = null;
+function dayBefore(team, date){
+  if (!SEA.sch) return false;
+  if (!TEAM_DAYS || TEAM_DAYS.src !== SEA.sch) {
+    const s = new Set();
+    SEA.sch.games.forEach(g => [g.home.team, g.away.team].forEach(t => s.add(t + "|" + g.date)));
+    TEAM_DAYS = {src: SEA.sch, s};
+  }
+  const d = new Date(date + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 1);
+  return TEAM_DAYS.s.has(team + "|" + d.toISOString().slice(0, 10));
+}
+const gameQ = (q, team, left, inj) => left.map((g, i) => q * (dayBefore(team, g.date) ? B2B_Q : 1) * (i === 0 && !g.live && isGtd(inj) ? GTD_Q : 1));
 // m learns from this season (24.10.2026). Minutes and each stat per minute are blended on their own with every game he
 // has played this season (this week's finished games too), then scored in the league's scoring:
 //   minutes = (K_STAT.min * pre minutes + his minutes) / (K_STAT.min + games)
@@ -67,6 +85,7 @@ function lockV(m, sd, n = 6, means = [], q = 1){
 // as a whole with K_BLEND. Same as blend() in engine/week_report.py, so the phone and the dashboard show the same bars.
 const K_STAT = {min: 2, pts: 4, reb: 4, ast: 6, rest: 4, tpm: 8, blk: 16, to: 16, stl: 24};
 const K_BLEND = 6;
+const MIN_HL = 5;     // recency half-life for minutes, in games (games must come oldest first)
 const BLEND_LINE = ["pts", "reb", "ast", "stl", "blk", "to", "tpm"];   // the stats in board.js's projected line (pl)
 const lineFp = l => BLEND_LINE.reduce((a, k) => a + (l[k] || 0) * (SC[k] || 0), 0);
 // one played game for blendM: points, minutes and the stats in BLEND_LINE (s = Sleeper's stats, or a line array)
@@ -75,7 +94,9 @@ function blendM(fpg, sd, pl, games){
   let m, minutes = null;
   if (pl && pl.min) {
     const mins = games.reduce((a, g) => a + g.min, 0);
-    minutes = (K_STAT.min * pl.min + mins) / (K_STAT.min + games.length);
+    // minutes weigh recent games more (half-life MIN_HL games, 11.12.2026): per-game MAE 5.330 -> 5.287 on 2025
+    const w = games.map((g, i) => 0.5 ** ((games.length - 1 - i) / MIN_HL)), ws = w.reduce((a, x) => a + x, 0);
+    minutes = (K_STAT.min * pl.min + games.reduce((a, g, i) => a + w[i] * g.min, 0)) / (K_STAT.min + ws);
     m = 0;
     for (const c of [...BLEND_LINE, "rest"]) {
       const pre = c === "rest" ? fpg - lineFp(pl) : pl[c] || 0;
@@ -303,7 +324,7 @@ async function loadHistory(D){
   return added > 0;
 }
 // his games in the weeks before `week`, for blendM (this week's come from the week model)
-const pastGames = (pid, week) => Object.entries(HIST.weeks || {}).filter(([w]) => +w < week).flatMap(([, wk]) => (wk[pid] || []).map(g => gameOf(g[1], g[3], g[4])));
+const pastGames = (pid, week) => Object.entries(HIST.weeks || {}).filter(([w]) => +w < week).flatMap(([, wk]) => [...(wk[pid] || [])].sort((x, y) => x[0].localeCompare(y[0])).map(g => gameOf(g[1], g[3], g[4])));
 function seasonLog(pid){
   if (!HIST.memo) {
     const by = {};
@@ -484,7 +505,7 @@ function pState(id, Wm, mp, week){
     const projection = (Wm.pj[id] || []).find(row => row.date === g.date && row.min > 0);
     return projection && !ASOF ? (m + projection.fp) / 2 : m;
   });
-  const V = lockV(m, sd * LOCK_SD, left.length, means, playQ(id, team, Wm));
+  const V = lockV(m, sd * LOCK_SD, left.length, means, gameQ(playQ(id, team, Wm), team, left, inj));
   const lastTeamGame = g.filter(x => x.done).at(-1);
   const lastFp = lastTeamGame?.fp ?? null;
   let pts = mp && mp.players_points && mp.players_points[id] != null ? mp.players_points[id] : null;
@@ -778,7 +799,7 @@ function streamTonight(X){
     const s = pState(c.p.id, Wm, null, D.week);
     const mu = pj && pj.min > 0 && !ASOF ? (s.m + pj.fp) / 2 : s.m;
     const sd = Math.max(3, sdOf(s.sd, c.form.scores));
-    const q = playQ(c.p.id, c.team, Wm) * (c.inj && /^(questionable|gtd|day-to-day)$/i.test(c.inj.s) ? 0.6 : 1);
+    const q = playQ(c.p.id, c.team, Wm) * (isGtd(c.inj) ? GTD_Q : 1);
     const above = t => q * (1 - Phi((t - mu) / sd));
     let best = null;
     open.forEach(o => {
