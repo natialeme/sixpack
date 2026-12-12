@@ -492,6 +492,7 @@ function weekModel(D){
   return {today, dates, byTeam, st, sl, pj, pjN, gid, tWk, dWeek};
 }
 
+const PRESS_MS = 5 * 60e3;     // how long a press holds before Sleeper's real locks decide
 function pState(id, Wm, mp, week){
   const p = pOf(id), team = teamOf(id), inj = injOf(id);
   const ms = Wm.st[id] || {};
@@ -530,8 +531,8 @@ function pState(id, Wm, mp, week){
     if (hit && ok) { locked = true; lockedOn = hit.date; }
     else if (hit) { pending = {date: hit.date, fp: pts}; pts = lastFp; }
   }
-  // The real locks of Sleeper's GraphQL come first, then Nati's own press on a score (below) wins over them (21.11.2026:
-  // the press on a number marks the lock and pressing again cancels it, also while GraphQL answers).
+  // The real locks of Sleeper's GraphQL come first. Nati's own press on a score (below) wins over them only until Sleeper
+  // was read PRESS_MS after it (12.12.2026: a press on White on 09.12, never locked in Sleeper, showed him locked for days).
   if (LG) {
     const ld = LG[id] != null ? Wm.gid[String(LG[id])] : null, hit = ld ? played.find(x => x.date === ld) : null;
     if (hit) { locked = true; lockedOn = hit.date; pts = hit.fp; }
@@ -540,7 +541,8 @@ function pState(id, Wm, mp, week){
   }
   // An explicit date selects that completed game, overriding both conflicting API scores
   // and automatic lock inference. A date absent from played games cannot create a lock.
-  const mark = S.locks?.[week]?.[id] ?? null;
+  const stale = LG && SEA.at - (S.lockEvents?.[week]?.[id]?.at || 0) >= PRESS_MS;
+  const mark = stale ? null : S.locks?.[week]?.[id] ?? null;
   const markedGame = typeof mark === "string" ? played.find(x => x.date === mark) : null;
   const pressed = !!markedGame;
   if (pressed) { locked = true; lockedOn = markedGame.date; pts = markedGame.fp; }
@@ -863,7 +865,8 @@ function toggleLock(id, date){
   S.locks = S.locks || {}; S.locks[w] = S.locks[w] || {};
   const selected = date || (x.locked ? x.lockedOn || x.lastDate : x.pending ? x.pending.date : x.lastDate);
   if (!selected || !x.played.some(g => g.date === selected)) return;
-  const cancel = (!date && x.locked) || S.locks[w][id] === selected || (x.locked && x.lockedOn === selected);
+  // only what shows as locked can be cancelled: an old press Sleeper didn't confirm (pState) is pressed again as a new lock
+  const cancel = x.locked && (!date || x.lockedOn === selected);
   sendLock(`${cancel ? "unlock" : "lock"}|${w}|${id}|${selected}`, x.p.n);
   save(); refreshAlerts(); rerenderSeason();
 }
