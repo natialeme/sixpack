@@ -506,7 +506,8 @@ function pState(id, Wm, mp, week){
     const projection = (Wm.pj[id] || []).find(row => row.date === g.date && row.min > 0);
     return projection && !ASOF ? (m + projection.fp) / 2 : m;
   });
-  const V = lockV(m, sd * LOCK_SD, left.length, means, gameQ(playQ(id, team, Wm), team, left, inj));
+  const qs = gameQ(playQ(id, team, Wm), team, left, inj);
+  const V = lockV(m, sd * LOCK_SD, left.length, means, qs);
   const lastTeamGame = g.filter(x => x.done).at(-1);
   const lastFp = lastTeamGame?.fp ?? null;
   let pts = mp && mp.players_points && mp.players_points[id] != null ? mp.players_points[id] : null;
@@ -555,7 +556,15 @@ function pState(id, Wm, mp, week){
   const report = matched?.team===team && !ESPN.injErr ? matched : null;
   const returnDay = ["Out","Doubtful","Suspension"].includes(report?.status) ? report.ret?.slice(0,10) : null;
   const k = out ? left.filter((game,i) => i > 0 && returnDay && game.date >= returnDay).length : left.length;
-  const exp = locked ? (pts || 0) : !k ? (pts || 0) : lastFp != null ? Math.max(lastFp, V[k]) : V[k];
+  // 23.12.2026 (Nati: "the model doesn't react to my decisions"): "מחכה" / "פספסתי" on his latest game give that score up,
+  // and so does the tip-off of his next game. From then on he is worth the games still to come, not the score in hand.
+  const lk = `lock|${week}|${id}|${lastDate}`;
+  const pass = locked || !lastDate || !S.ack?.[lk] ? null : S.lockMiss?.[lk] ? "miss" : "wait";
+  const gone = !locked && left.length > 0 && (!!pass || g.some(x => x.live));
+  const exp = locked ? (pts || 0) : gone ? V[k] || 0 : !k ? (pts || 0) : lastFp != null ? Math.max(lastFp, V[k]) : V[k];
+  // conf: Sleeper itself shows the lock. unconf: "נעלתי" was pressed on his latest game, and Sleeper, read since, shows him open
+  const conf = !!LG && LG[id] != null;
+  const unconf = !!stale && !conf && !pass && !!lastDate && S.locks?.[week]?.[id] === lastDate && left.length > 0 && !g.some(x => x.live);
   const sdW = locked || !k ? 0 : sd * (lastFp != null ? 0.55 : 0.7);
   let act = null;                     // what to do with this player this week
   if (locked) act = "locked";
@@ -568,14 +577,23 @@ function pState(id, Wm, mp, week){
   const wkMin = mean((Wm.pj[id] || []).map(x => x.min));
   // thr: lock the latest game if it beats this (decision now). thrNext: the bar after his next game
   const thr = lastFp != null && left.length ? V[k] : null, thrNext = left.length >= 2 ? V[left.length - 1] : null;
-  return {id, p, team, inj, g, played, left, k, m, sd, fpg, gp: games.length, minutes, V, lastFp, lastDate, pts, locked, lockedOn, mark, pressed, uncertain, pending, exp, sdW, act, thr, thrNext,
+  return {id, p, team, inj, g, played, left, k, m, sd, fpg, gp: games.length, minutes, V, lastFp, lastDate, pts, locked, lockedOn, pass, conf, unconf, qs, means, mark, pressed, uncertain, pending, exp, sdW, act, thr, thrNext,
     today: g.find(x => x.today && !x.done) || null, wkMin, nextGames: (Wm.pjN[id] || []).length};
 }
 
 function rosterOfUser(D, uid){ return D.rosters.find(r => r.owner_id === uid); }
+// "החלפתי" (23.12.2026): the lineup you marked counts at once, until Sleeper shows it or was read SWAP_MS after the press
+// and still shows the old one. Then Sleeper decides again, and the task comes back (computeAlerts).
+const SWAP_MS = 10 * 60e3;
+function swapOn(week, starters){
+  const m = S.swapMark;
+  return !ASOF && m && m.w === week && SEA.at - m.at <= SWAP_MS && m.ins.some(id => !starters.includes(id)) ? m : null;
+}
 function teamWeek(D, Wm, r){
   const mp = D.matchups.find(m => m.roster_id === r.roster_id);
-  const starters = ((mp && mp.starters) || r.starters || []).map(x => (x && x !== "0" ? x : null));
+  let starters = ((mp && mp.starters) || r.starters || []).map(x => (x && x !== "0" ? x : null));
+  const mark = r.owner_id === MY_USER_ID ? swapOn(D.week, starters) : null;
+  if (mark && mark.line.every(id => !id || (r.players || []).includes(id))) starters = mark.line;
   const reserve = new Set(r.reserve || []);
   const st = starters.map(id => id ? pState(id, Wm, mp, D.week) : null);
   const bench = (r.players || []).filter(id => !starters.includes(id) && !reserve.has(id)).map(id => pState(id, Wm, mp, D.week));
@@ -592,10 +610,18 @@ function teamWeek(D, Wm, r){
   const nLocked = st.filter(x => x && x.locked).length;
   const nLeft = st.reduce((a, x) => a + (x && !x.locked ? x.left.length : 0), 0);
   const nToday = st.filter(x => x && !x.locked && x.today).length;
-  return {r, mp, st, bench, ir, cur, prov, exp, v, nLocked, nLeft, nToday, uid: r.owner_id};
+  return {r, mp, st, bench, ir, swapped: starters === mark?.line ? mark : null, cur, prov, exp, v, nLocked, nLeft, nToday, uid: r.owner_id};
 }
 // win chance of a against b from the two projections and their spread
 const winP = (a, b) => Phi((a.exp - b.exp) / (Math.sqrt(a.v + b.v) || 1));
+// what each answer to a lock does to the week: lock = the score in hand for sure, wait = what his games to come are worth.
+// beat = the chance that at least one of them tops the score in hand (same m, sd and chance to play as the bar)
+function lockOutcomes(x, me, op){
+  const at = (e, sd) => ({x: e, exp: me.exp - x.exp + e, win: op ? winP({exp: me.exp - x.exp + e, v: me.v - x.sdW ** 2 + sd ** 2}, op) : null});
+  const from = x.left.length - x.k, sd = Math.max(1, x.sd * LOCK_SD);
+  const none = x.left.slice(from).reduce((a, _, i) => a * (1 - x.qs[from + i] * (1 - Phi((x.lastFp - (x.means[from + i] ?? x.m)) / sd))), 1);
+  return {lock: at(x.lastFp, 0), wait: at(x.V[x.k] || 0, x.k ? x.sd * 0.55 : 0), beat: x.k ? 1 - none : 0};
+}
 
 // Tonight's lineup, the same plan as "הרכב להלילה" in engine/daily_alert.py build() (24.10.2026). Only a game played in
 // the lineup counts or can be locked, so each open slot goes to whoever is worth most from tonight on: greedy by value
@@ -620,7 +646,7 @@ function todayPlan(T){
   const slate = fut.map(next).sort()[0];
   const tonight = new Map(fut.filter(x => next(x) === slate).map(x => [x.id, tipAt(x.team, slate)]));
   if (!slate || Math.min(...tonight.values()) - now >= 20 * 3600e3) return {ins: [], outs: [], slate: null};
-  const lockedIds = new Set(st.filter(x => x && (x.locked || x.act === "lock" || (x.lastDate && x.mark === x.lastDate))).map(x => x.id));
+  const lockedIds = new Set(st.filter(x => x && (x.locked || (x.act === "lock" && !x.pass) || (x.lastDate && x.mark === x.lastDate))).map(x => x.id));
   const playing = new Set(st.filter(x => x && next(x) === slate && !tonight.has(x.id)).map(x => x.id));   // tipped off
   const open = SLOTS.map((_, i) => i).filter(i => !st[i] || (!lockedIds.has(st[i].id) && !playing.has(st[i].id)));
   const worth = x => {
@@ -648,7 +674,10 @@ function todayPlan(T){
   const outs = open.filter(i => st[i] && !placed.has(st[i].id) && owner[i]).map(i => st[i]);
   // before anyone in the change tips off
   const at = ins.length ? Math.min(...[...ins, ...outs].filter(x => tonight.has(x.id)).map(x => tonight.get(x.id))) : null;
-  return {ins, outs, slate, tonight, worth, at};
+  // the lineup after the change, and what it adds to the week (worth without the margins above)
+  const line = st.map((x, i) => !open.includes(i) ? x && x.id : owner[i] ? owner[i].id : x && !placed.has(x.id) ? x.id : null);
+  const gain = ins.reduce((a, x) => a + (x.act === "lock" || x.act === "wait" ? x.thr : x.exp), 0) - outs.reduce((a, x) => a + x.exp, 0);
+  return {ins, outs, slate, tonight, worth, at, line, gain};
 }
 
 // Minutes actually played in the latest three completed games. This is a visible signal only;
@@ -867,12 +896,26 @@ function toggleLock(id, date){
   if (!selected || !x.played.some(g => g.date === selected)) return;
   // only what shows as locked can be cancelled: an old press Sleeper didn't confirm (pState) is pressed again as a new lock
   const cancel = x.locked && (!date || x.lockedOn === selected);
+  if (!cancel) dropWait(`lock|${w}|${id}|${selected}`);
   sendLock(`${cancel ? "unlock" : "lock"}|${w}|${id}|${selected}`, x.p.n);
   save(); refreshAlerts(); rerenderSeason();
 }
 // "מחכה" (03.11.2026: more games left, he may still score more) and "פספסתי" close the lock alert of this game only.
 // Both post missed|<lock key> as the phone's buttons do, so the phone's reminders and its missed-lock notice for this
 // game stop too. After his next game the bar is checked again, and a new game over the bar is a new alert.
+// Taking a wait or a miss back. unwait remembers when: ntfy replays the last 12 hours on every connect, and without it
+// the old missed|<key> would bring the wait back on the next reload (gotLock).
+function dropWait(key){
+  if (!S.ack?.[key] && !S.lockMiss?.[key]) return;
+  delete S.ack?.[key]; delete S.lockMiss?.[key];
+  (S.unwait = S.unwait || {})[key] = Date.now();
+  S.lockOut = (S.lockOut || []).filter(k => k !== `missed|${key}`);
+}
+// a "נעלתי" that Sleeper doesn't show: take the mark back
+function dropPress(id){
+  const w = SEA.d?.week, d = S.locks?.[w]?.[id]; if (typeof d !== "string") return;
+  sendLock(`unlock|${w}|${id}|${d}`, pOf(id).n); save(); refreshAlerts(); rerenderSeason();
+}
 function skipLock(key, wait){
   const ev = parseLockEvent(key); if (!ev) return;
   ackOf()[key] = Date.now();
@@ -960,7 +1003,7 @@ function gotLock(key, at){
   // "מחכה" or "פספסתי" on the phone: the lock alert of that game closes here too
   if (key.startsWith("missed|")) {
     const lk = key.slice(7);
-    if (!parseLockEvent(lk) || ackOf()[lk]) return;
+    if (!parseLockEvent(lk) || ackOf()[lk] || (S.unwait?.[lk] || 0) >= (at || Date.now())) return;
     ackOf()[lk] = at || Date.now(); save();
     clearTimeout(LSYNC.rr);
     LSYNC.rr = setTimeout(() => { refreshAlerts(); rerenderSeason(); }, 200);
@@ -1048,7 +1091,7 @@ function computeAlerts(X){
       body: "המודל עדיין בניקוד הקודם, אז הערכים, הספים והנקודות לא תואמים ל-Sleeper. מריצים את <b>refresh_data.bat</b> ומרעננים את הדף.", act: [{t: "ראיתי", ack: true}]});
   }
   // locks: starters only. A game played on the bench never counts and can't be locked (as daily_alert.py, 24.10.2026)
-  me.st.filter(x => x && x.act === "lock").sort((a, b) => b.lastFp - a.lastFp).forEach(x => {
+  me.st.filter(x => x && x.act === "lock" && !x.unconf).sort((a, b) => b.lastFp - a.lastFp).forEach(x => {
     const last = x.played[x.played.length - 1], k = x.left.length;
     out.push({id: `lock|${w}|${x.id}|${last.date}`, pri: 1, kind: "lock", ic: "lock", pid: x.id, title: `לנעול את ${n(x)}`,
       body: (isOut(x.inj) ? `${f1(x.lastFp)} ${vs(last)}, והוא ${esc(injTxt(x.inj))}. נועלים לפני שהמשחק הבא מתחיל.`
@@ -1056,6 +1099,10 @@ function computeAlerts(X){
       due: nextDue(x), dueLbl: "לפני המשחק הבא", act: [{t: "נעלתי", fn: `toggleLock('${x.id}')`, primary: true},
         {t: "מחכה", fn: `skipLock('lock|${w}|${x.id}|${last.date}',1)`}, {t: "פספסתי", fn: `skipLock('lock|${w}|${x.id}|${last.date}')`}]});
   });
+  // "נעלתי" was pressed, Sleeper was read since, and he is still open there: the score is lost unless he is locked for real
+  me.st.filter(x => x && x.unconf).forEach(x => out.push({id: `conf|${w}|${x.id}|${x.lastDate}|${S.lockEvents?.[w]?.[x.id]?.at || 0}`, pri: 1, kind: "lock", ic: "lock", pid: x.id,
+    title: `${n(x)} עדיין פתוח ב-Sleeper`, body: `סימנת שנעלת אותו על ${f1(x.lastFp)}, אבל בקריאה האחרונה מ-Sleeper הוא לא נעול.`,
+    due: nextDue(x), dueLbl: "לפני המשחק הבא", act: [{t: "נעלתי עכשיו", fn: `toggleLock('${x.id}')`, primary: true}, {t: "לא נעלתי", fn: `dropPress('${x.id}')`}]}));
   // no notice for an "uncertain" starter (Nati, 24.10.2026): the two values are his last two games, served by Sleeper's
   // older and newer copies, and a game you didn't lock before the next one started can't be locked anymore. He counts
   // his latest game and isn't locked, unless "נעלתי" was pressed: nothing to check in the app.
@@ -1077,7 +1124,9 @@ function computeAlerts(X){
     const day = plan.slate === Wm.today ? "היום" : `ב-${dLbl(plan.slate)}`;
     const why = x => !plan.tonight.has(x.id) ? (x.left.length ? `לא משחק ${day}` : `סיים את השבוע עם ${f1(x.pts)}`) : isOut(x.inj) ? "בחוץ" : `צפי ${f1(x.exp)}`;
     const ids = a => a.map(x => x.id).sort().join(",");
-    out.push({id: `swap|${w}|${plan.slate}|${ids(plan.ins)}>${ids(plan.outs)}`, pri: 1, kind: "lineup", ic: "swap", title: `שינוי בהרכב ${plan.slate === Wm.today ? "להיום" : `ל-${dLbl(plan.slate)}`}`,
+    // marked "החלפתי" but Sleeper, read 10 minutes later, still shows the old lineup: a new alert
+    const sid = `swap|${w}|${plan.slate}|${ids(plan.ins)}>${ids(plan.outs)}`, mk = ackOf()[sid], again = mk && !S.swapNo?.[sid] && SEA.at - mk > SWAP_MS;
+    out.push({id: again ? sid + "|again" : sid, pri: 1, kind: "lineup", ic: "swap", title: `${again ? "ההחלפה עוד לא מופיעה ב-Sleeper: " : ""}שינוי בהרכב ${plan.slate === Wm.today ? "להיום" : `ל-${dLbl(plan.slate)}`}`,
       body: `להכניס ${plan.ins.map(x => `<b>${n(x)}</b> (צפי ${f1(plan.worth(x))})`).join(", ")} במקום ${plan.outs.length ? plan.outs.map(x => `${n(x)} (${why(x)})`).join(", ") : "המשבצת הריקה"}. משחק מהספסל לא נספר ואי אפשר לנעול אותו.`,
       due: {t: plan.at, txt: ilTime(plan.at), live: false}, dueLbl: "לפני שהמשחק הראשון מהם מתחיל", act: [{t: "החלפתי", ack: true}]});
   }
@@ -1139,7 +1188,7 @@ function refreshAlerts(quiet){
 const openAlerts = () => ALR.list.filter(a => !ackOf()[a.id]);
 function pruneAcks(){
   const old = Date.now() - 21 * DAY;
-  [S.ack, S.notified, S.lockAcks].forEach(o => o && Object.keys(o).forEach(k => { if (o[k] < old) delete o[k]; }));
+  [S.ack, S.notified, S.lockAcks, S.lockMiss, S.unwait, S.swapNo].forEach(o => o && Object.keys(o).forEach(k => { if (o[k] < old) delete o[k]; }));
 }
 // a system notification for alerts you haven't been told about, only while the page is in the background
 let firstAlerts = true;

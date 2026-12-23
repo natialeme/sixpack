@@ -283,7 +283,7 @@ function renderWeek(){
   {
     const live = x => x.g.some(g => g.live);
     const open = st.filter(x => !x.locked && (x.left.length || live(x)));
-    const toLock = open.filter(x => x.act === "lock" && !live(x));
+    const toLock = open.filter(x => x.act === "lock" && !x.pass && !live(x));
     const nextTip = x => x.left.length ? tipAt(x.team, x.left[0].date) : Infinity;
     const nx = open.filter(x => !live(x)).sort((a, b) => nextTip(a) - nextTip(b))[0];
     const when = x => { const t = tipOf(x.team, x.left[0].date); return t && t.t ? ilTime(t.t) : dLbl(x.left[0].date); };
@@ -460,6 +460,7 @@ function lockBoardHtml(X){
     if (x.locked) return ["done", `${xi("lock", 12)}נעול`];
     if (x.pending) return ["lock", "נעלתי?"];     // Sleeper counts an earlier game of his and nothing here confirms it yet
     if (outIds.has(x.id)) return ["out", "לספסל הלילה"];
+    if (x.pass) return ["wait", x.pass === "miss" ? "פספסת" : "מחכה"];
     return {lock: ["lock", "לנעול"], wait: ["wait", "לחכות"], ahead: ["wait", "עוד לא שיחק"], final: ["off", "סיים את השבוע"], nogames: ["out", "אין משחקים"], out: ["out", "פצוע"]}[x.act] || ["off", ""];
   };
   const cell = (x, d) => {
@@ -1117,12 +1118,36 @@ async function cardLog(p, season){
   if (sumBox) sumBox.innerHTML = `${strip.replace("cd-sum", "cd-sum cd-sum3")}${review}${chart.replace("cd-chart", "cd-chart cd-mini")}`;
 }
 
-// a second press on "מחכה" takes the choice back (here only: the phone already got its "missed" notice)
-function unwaitLock(key){
-  delete ackOf()[key]; if (S.lockMiss) delete S.lockMiss[key];
-  S.lockOut = (S.lockOut || []).filter(k => k !== `missed|${key}`); save();
-  refreshAlerts(); rerenderSeason();
+// takes "מחכה" or "פספסתי" back (here only: the phone already got its "missed" notice)
+function unwaitLock(key){ dropWait(key); save(); refreshAlerts(); rerenderSeason(); }
+// ---------- a decision and what it did (23.12.2026, Nati: "it isn't clear that it was pressed, the model doesn't react") ----------
+// Every press on the locks screen goes through wAct: the week is measured before and after it, the line on top says what was
+// saved and what it changed, with one undo, and the next task takes its place.
+const WJ = {last: null, sel: null};
+const pctW = v => v == null ? "·" : v > 0.99 ? "מעל 99%" : v < 0.01 ? "פחות מ-1%" : `${Math.round(v * 100)}%`;
+function wSnap(){ const X = seasonState(); return X && X.me ? {exp: X.me.exp, cur: X.me.cur, win: X.op ? winP(X.me, X.op) : null} : null; }
+function wAct(kind, id){
+  const X = seasonState(); if (!X?.myR) return;
+  const w = X.D.week, x = X.me.st.find(y => y && y.id === id), key = x ? `lock|${w}|${id}|${x.lastDate}` : id, nm = x ? x.p.n : "";
+  const a = wSnap(), alert = ALR.list.find(y => y.id === id);
+  let t = "", undo = null;
+  if (kind === "lock") { if (!x || x.locked) return; const fp = x.lastFp; toggleLock(id, x.lastDate); t = `${nm} נעול על ${f1(fp)}`; undo = ["unlock", id]; }
+  else if (kind === "unlock") { if (!x || !x.locked) return; toggleLock(id); t = `הנעילה של ${nm} בוטלה`; }
+  else if (kind === "wait" || kind === "miss") { if (!x?.lastDate) return; skipLock(key, kind === "wait" ? 1 : 0); t = kind === "wait" ? `${nm}: מחכים למשחק הבא` : `${nm}: ${f1(x.lastFp)} סומן כפספוס`; undo = ["unwait", id]; }
+  else if (kind === "unwait") { if (!x) return; unwaitLock(key); t = `${nm}: הבחירה בוטלה`; }
+  else if (kind === "drop") { dropPress(id); t = `${nm}: הסימון ירד, הוא שוב פתוח`; }
+  else if (kind === "done" || kind === "no") {
+    const P = X.plan;
+    if (kind === "done" && id.startsWith("swap|") && P.ins.length) S.swapMark = {w, at: Date.now(), id, line: P.line, ins: P.ins.map(y => y.id), outs: P.outs.map(y => y.id)};
+    if (kind === "no") (S.swapNo = S.swapNo || {})[id] = Date.now(); else if (S.swapNo) delete S.swapNo[id];
+    ackAlert(id); t = kind === "no" ? "ההרכב נשאר כמו שהוא" : id.startsWith("swap|") ? `ההרכב עודכן: ${P.ins.map(y => surname(y.p.n)).join(", ")} בפנים` : `סומן כבוצע: ${alert ? strip(alert.title) : ""}`; undo = ["back", id];
+  }
+  else if (kind === "back") { if (S.swapMark?.id === id) S.swapMark = null; if (S.swapNo) delete S.swapNo[id]; unackAlert(id); t = "המשימה חזרה לרשימה"; }
+  WJ.last = {t, a, b: wSnap(), undo}; WJ.sel = null;
+  renderWatch();
 }
+function wPick(id){ WJ.sel = id; renderWatch(); }
+function wClose(){ WJ.last = null; renderWatch(); }
 // ---------- "מה לשים לב" (rebuilt 25.11.2026, Nati: "לאפיין מחדש באופן נכון ומוסיף, ובלי הרווחים") ----------
 // What needs you this week, in the order it comes due: the next decision on top with its reason, every open starter in
 // one table by when his decision is due (an injury and its "if he misses" bar inside his row, not in a block of its own),
@@ -1159,81 +1184,94 @@ function renderWatch(){
   const dec = x => live(x) ? {k: "live", t: "משחק עכשיו"} : x.uncertain || x.pending ? {k: "chk", t: "לבדוק ב-Sleeper"}
     : x.act === "lock" ? {k: "lock", t: "לנעול"} : x.act === "wait" ? {k: "wait", t: "לחכות"}
     : x.act === "out" ? {k: "out", t: "להוציא מההרכב"} : x.act === "ahead" ? {k: "ahead", t: "עוד לא שיחק"} : {k: "", t: ""};
-  // three answers to a lock (30.11.2026, Nati: "צריך שיהיה אופציה גם לפספסתי"): נעלתי, מחכה, פספסתי. מחכה and פספסתי both
-  // stop this game's reminders (skipLock); a miss is kept apart in S.lockMiss. While his next game is on, only פספסתי is left.
-  const w = X.D.week, lkKey = x => `lock|${w}|${x.id}|${x.lastDate}`;
-  const missed = x => !!x.lastDate && !!(S.lockMiss || {})[lkKey(x)], waited = x => !!x.lastDate && !!ackOf()[lkKey(x)] && !missed(x);
-  const wLockBtns = (x, big) => {
-    if (x.lastFp == null || x.locked || !x.lastDate) return "";
-    const k = lkKey(x), ms = `<button type="button" class="btn ms${missed(x) ? " on" : ""}" onclick="${missed(x) ? `unwaitLock('${k}')` : `skipLock('${k}')`}" aria-pressed="${missed(x)}" title="${missed(x) ? "לחיצה מבטלת" : "לא הספקתי לנעול לפני המשחק הבא. התזכורות על המשחק הזה נעצרות"}">${missed(x) ? xi("check", 13) : ""}פספסתי</button>`;
-    if (live(x)) return `<div class="wlk${big ? " big" : ""}">${ms}</div>`;
-    return `<div class="wlk${big ? " big" : ""}"><button type="button" class="btn lk" onclick="toggleLock('${x.id}')">${xi("lock", 13)}נעלתי</button><button type="button" class="btn wt${waited(x) ? " on" : ""}" onclick="${waited(x) ? "unwaitLock" : "skipLock"}('${k}'${waited(x) ? "" : ",1"})" aria-pressed="${waited(x)}" title="${waited(x) ? "לחיצה מבטלת" : "לא נועלים עכשיו. אחרי המשחק הבא הסף נבדק שוב"}">${waited(x) ? xi("check", 13) : ""}${big && !waited(x) ? "לא נועל, מחכה" : "מחכה"}</button>${ms}</div>`;
+  // the buttons of a row (23.12.2026): only where there is something to decide. Under the bar waiting is the default and needs
+  // no press, so only "נעלתי" is offered; over it "נעלתי" or "מחכה"; once his next game is on, only "פספסתי" (30.11.2026).
+  const say = (k, id, t, cls = "", ic = "", tip = "") => `<button type="button" class="btn ${cls}" onclick="wAct('${k}','${id}')"${tip ? ` title="${esc(tip)}"` : ""}>${ic ? xi(ic, 13) : ""}${t}</button>`;
+  const picked = (t, k, id, cls = "") => `<span class="wpk ${cls}">${xi("check", 13)}${t}</span>${k ? say(k, id, "ביטול", "un") : ""}`;
+  const choice = x => {
+    let h = "";
+    if (x.locked) h = x.conf ? `<span class="wpk lk">${xi("lock", 13)}מאושר ב-Sleeper</span>` : picked("סימנת נעול", "unlock", x.id, "lk");
+    else if (x.pass) h = picked(x.pass === "miss" ? "פספסתי" : "מחכה", "unwait", x.id, x.pass === "miss" ? "ms" : "");
+    else if (x.lastFp == null || !x.lastDate) return "";
+    else if (live(x)) h = x.act === "lock" ? say("miss", x.id, "פספסתי", "ms", "", "לא הספקתי לנעול לפני המשחק. נשמר לסיכום הנעילות") : "";
+    else if (x.act === "lock") h = say("lock", x.id, "נעלתי", "lk", "lock") + say("wait", x.id, "מחכה", "wt");
+    else h = say("lock", x.id, "נעלתי בכל זאת", "wt", "lock", "ההמלצה היא לחכות. אם נעלת ב-Sleeper, מסמנים כאן");
+    return h ? `<div class="wlk">${h}</div>` : "";
   };
   const decChip = d => d.k ? `<span class="wrec ${d.k}"><i></i>${d.t}</span>` : "";
   // an injured starter who already scored: the bar if he plays all his games and the bar if he misses one (the old "פציעות בהרכב")
   const ifMiss = x => { if (!x.inj || x.lastFp == null || !x.left.length) return null; const miss = x.V[Math.max(0, x.left.length - 1)], fit = x.V[x.left.length]; return {miss, fit, flip: x.lastFp >= miss && x.lastFp < fit}; };
-  const why = x => {
-    const d = dec(x), thr = barOf(x), n = x.left.length;
-    if (d.k === "lock") return `${f1(x.lastFp)} ביד, מעל הסף ${f1(thr)}: יותר ממה שצפוי ${n === 1 ? "מהמשחק שנשאר" : `מ-${n} המשחקים שנשארו`}.`;
-    if (d.k === "wait") return `${f1(x.lastFp)} ביד, ${f1(thr - x.lastFp)} מתחת לסף ${f1(thr)}. ${n === 1 ? "נשאר משחק אחד" : `נשארו ${n} משחקים`} לשפר.`;
-    if (d.k === "ahead") return thr != null ? `עוד לא שיחק השבוע. אחרי המשחק הבא: לנעול מ-${f1(thr)} ומעלה.` : "משחק אחד נשאר, והניקוד שלו ייספר.";
-    if (d.k === "chk") return "Sleeper הראה שני ניקודים שונים מאז המשחק האחרון. לבדוק שם אם הוא נעול.";
-    if (d.k === "out") return `${injTxt(x.inj)} ובלי ניקוד השבוע: בהרכב הוא שווה 0.`;
-    return "";
-  };
+  // what to do after his next game: the part of the plan that a "wait" is waiting for
+  const after = x => !x.left.length ? "" : x.left.length === 1 ? "המשחק האחרון שלו ייספר לבד" : x.thrNext != null ? `אחרי המשחק: לנעול מ-<span class="n">${f1(x.thrNext)}</span>` : "";
 
-  // ---- 1. the next decision ----
-  // the next thing to do (lock, check Sleeper, take out) before the next "wait": a wait asks nothing of you
-  const todo = x => !live(x) && (x.uncertain || x.pending || (x.act === "lock" && !waited(x)) || x.act === "out");
-  const h = open.find(todo) || open.find(x => !live(x) && (x.act === "lock" || x.act === "wait")) || open.find(x => !live(x)) || null;
-  if (h) {
-    const d = dec(h), thr = barOf(h), gap = h.lastFp != null && thr != null ? h.lastFp - thr : null, im = ifMiss(h);
-    html.push(`<section class="blk s12 whero ${d.k}" data-pt="dec" aria-label="ההחלטה הבאה"><div class="whrec"><small>המלצה</small>${esc(d.t)}</div><div class="whp"><img src="${PF(h.id)}" alt="" onerror="this.style.visibility='hidden'">${tlI(h.team)}</div>
-      <div class="wht"><small class="wk">ההחלטה הבאה · עד ${esc(whenTxt(h))} · ${untilTxt(nextTip(h))}</small><b>${pName(h)}</b><small>${esc(h.team)} · ${(h.p.pos || []).join("/")} · המשחק הבא ${vsTxt(h)}${h.inj ? ` · <span class="chip ${isOut(h.inj) ? "red" : "amb"}">${esc(injTxt(h.inj))}</span>` : ""}</small>
-        <p>${esc(why(h))}${im && im.flip ? ` אם יחמיץ את המשחק הבא, הסף יורד ל-${f1(im.miss)} וכדאי לנעול.` : ""}</p></div>
-      <div class="whn"><div><small>ביד</small><span class="n">${h.lastFp != null ? f1(h.lastFp) : "·"}</span></div><div><small>${h.lastFp != null ? "סף נעילה" : "סף אחרי המשחק"}</small><span class="n mdl">${thr != null ? f1(thr) : "·"}</span></div><div><small>פער</small><span class="n ${gap == null ? "" : gap >= 0 ? "gd" : "lo"}">${gap == null ? "·" : sgn(gap)}</span></div><div><small>נשארו</small><span class="n">${h.left.length}<i>/${h.g.length}</i></span></div></div>
-      <div class="whd">${wLockBtns(h, true)}</div></section>`);
-  } else html.push(`<section class="blk s12 whero none" data-pt="dec" aria-label="ההחלטה הבאה"><div class="wht"><small class="wk">ההחלטה הבאה</small><b>אין החלטה פתוחה השבוע</b><p>${nLocked} נעולים${nDone ? ` · ${nDone} סיימו את השבוע` : ""}. אין פותח שעוד משחק השבוע בלי נעילה.</p></div></section>`);
+  // ---- 1. what to do now: one task at a time, by its deadline; every press brings the next one ----
+  const wk = ALR.list.filter(a => a.pri === 1 && /^(lock|conf|empty|out|nog|fin|swap)\|/.test(a.id));
+  const tasks = wk.filter(a => !ackOf()[a.id] && !(a.due && a.due.live)).sort((a, b) => (a.due ? a.due.t : 9e15) - (b.due ? b.due.t : 9e15));
+  const marked = wk.filter(a => ackOf()[a.id] && !/^(lock|conf)\|/.test(a.id));
+  const cur = tasks.find(a => a.id === WJ.sel) || tasks[0] || null, h = cur && cur.pid ? st.find(x => x.id === cur.pid) : null;
+  if (WJ.last) {
+    const {t, a, b, undo} = WJ.last, dx = a && b ? b.exp - a.exp : 0, win = a && b && a.win != null && pctW(a.win) !== pctW(b.win);
+    html.push(`<section class="wdone s12" data-pt="dec" role="status">${xi("check", 18)}<div><b>${esc(t)}</b><small>${a && b && (Math.abs(dx) >= 0.05 || win)
+      ? `הצפי שלך: <span class="n">${f1(a.exp)}</span> ← <span class="n">${f1(b.exp)}</span>${win ? ` · הסיכוי לנצח: ${pctW(a.win)} ← ${pctW(b.win)}` : a.win != null ? ` · הסיכוי לנצח נשאר ${pctW(b.win)}` : ""}` : "הצפי לשבוע לא השתנה"}</small></div>
+      ${undo ? `<button type="button" class="btn" onclick="wAct('${undo[0]}','${esc(undo[1])}')">ביטול</button>` : ""}<button type="button" class="btn g" onclick="wClose()">סגירה</button></section>`);
+  }
+  const face = x => `<div class="whp"><img src="${PF(x.id)}" alt="" onerror="this.style.visibility='hidden'">${tlI(x.team)}</div>`;
+  const pl = x => `<span class="wpi">${hsI(x.id, 30)}<b>${esc(surname(x.p.n))}</b><span class="n">${f1(stIds.has(x.id) ? x.exp : plan.worth(x) ?? x.exp)}</span></span>`;
+  if (cur) {
+    const kind = cur.id.split("|")[0], due = cur.due ? `עד ${esc(cur.due.txt)} · ${untilTxt(cur.due.t)}` : "";
+    const head = `<small class="wk">${tasks.length > 1 ? `${tasks.indexOf(cur) + 1} מתוך ${tasks.length} · ` : ""}${due || "לסדר השבוע"}</small>`;
+    let body;
+    if (kind === "lock" && h) {
+      const o = lockOutcomes(h, me, X.op), im = ifMiss(h), n = h.left.length;
+      const opt = (k, ic, t, v, l, rec) => `<button type="button" class="wopt ${k}${rec ? " rec" : ""}" onclick="wAct('${k}','${h.id}')"><span class="t">${ic ? xi(ic, 15) : ""}${t}${rec ? "<em>מומלץ</em>" : ""}</span><span class="n">${f1(v.x)}</span><small>${l}</small>${v.win != null ? `<small>סיכוי לנצח <b>${pctW(v.win)}</b></small>` : ""}</button>`;
+      body = `${face(h)}<div class="wht">${head}<b>לנעול את ${pName(h)}?</b><p>${f1(h.lastFp)} ביד, והסף הוא ${f1(h.thr)}. ${n === 1 ? "נשאר לו משחק אחד" : `נשארו לו ${n} משחקים`}, הקרוב ${vsTxt(h)}.${h.inj ? ` <span class="chip ${isOut(h.inj) ? "red" : "amb"}">${esc(injTxt(h.inj))}</span>` : ""}</p><small>נועלים ב-Sleeper ואז מסמנים כאן.${im && !im.flip && h.inj ? ` אם יחמיץ את הבא, הסף יורד ל-${f1(im.miss)}.` : ""}</small></div>
+        <div class="wopts">${opt("lock", "lock", "נעלתי", o.lock, "בטוח עד סוף השבוע", true)}${opt("wait", "", "מחכה", o.wait, h.k ? `צפי. ${Math.round(o.beat * 100)}% לעבור ${f1(h.lastFp)}` : "לא צפוי לשחק שוב השבוע", false)}</div>`;
+    } else if (kind === "conf" && h) {
+      body = `${face(h)}<div class="wht">${head}<b>${pName(h)} עדיין פתוח ב-Sleeper</b><p>${cur.body}</p></div><div class="whd">${say("lock", h.id, "נעלתי עכשיו", "lk", "lock")}${say("drop", h.id, "לא נעלתי", "wt")}</div>`;
+    } else if (kind === "swap") {
+      body = `<div class="wht">${head}<b>${cur.title}</b><p>${plan.gain >= 0.05 ? `ההחלפה מוסיפה <span class="n">${sgn(plan.gain)}</span> לצפי השבוע${X.op ? `, והסיכוי לנצח ${(p => pctW(p[0]) === pctW(p[1]) ? `נשאר ${pctW(p[0])}` : `עולה מ-${pctW(p[0])} ל-${pctW(p[1])}`)([winP(me, X.op), winP({exp: me.exp + plan.gain, v: me.v}, X.op)])}` : ""}.` : "משחק מהספסל לא נספר ואי אפשר לנעול אותו."}</p><small>מחליפים ב-Sleeper ואז מסמנים כאן.</small></div>
+        <div class="wln"><small>להכניס</small><div>${plan.ins.map(pl).join("")}</div><small>להוציא</small><div>${plan.outs.map(pl).join("") || `<span class="dim">משבצת ריקה</span>`}</div></div>
+        <div class="whd">${say("done", esc(cur.id), "החלפתי", "lk", "check")}${say("no", esc(cur.id), "משאיר ככה", "wt")}</div>`;
+    } else body = `${h ? face(h) : ""}<div class="wht">${head}<b>${cur.title}</b><p>${cur.body}</p></div><div class="whd">${say("done", esc(cur.id), "טיפלתי", "lk", "check")}</div>`;
+    html.push(`<section class="blk s12 wnow ${kind}" data-pt="dec" aria-label="מה לעשות עכשיו"><div class="bh"><h2>מה לעשות עכשיו</h2></div><div class="wtask">${body}</div>
+      ${tasks.length > 1 ? `<div class="wq"><small>כל המשימות</small>${tasks.map(a => `<button type="button" class="${a === cur ? "on" : ""}" aria-pressed="${a === cur}" onclick="wPick('${esc(a.id)}')">${xi(a.ic, 14)}${a.title}</button>`).join("")}</div>` : ""}</section>`);
+  } else {
+    const wait = open.filter(x => !live(x)), nx = wait[0];
+    html.push(`<section class="blk s12 wnow calm" data-pt="dec" aria-label="מה לעשות עכשיו"><div class="wtask"><span class="wcalm">${xi("check", 24)}</span><div class="wht"><b>${open.length ? "אין מה לעשות עכשיו" : "כל הפותחים נעולים או סיימו"}</b>
+      <p>${open.length ? `אין ציון ששווה לנעול${plan && plan.ins.length ? "" : ", וההרכב מסודר"}.${nx ? ` הבדיקה הבאה אחרי המשחק של ${esc(surname(nx.p.n))}, ${esc(whenTxt(nx))}. בטבלה רשום מאיזה ציון לנעול כל אחד.` : " מחכים לסוף המשחקים שרצים עכשיו."}` : `${nLocked} נעולים${nDone ? ` · ${nDone} סיימו את השבוע` : ""}.`}</p></div>
+      <div class="whn"><div><small>צפי לשבוע</small><span class="n mdl">${f1(me.exp)}</span></div>${X.op ? `<div><small>סיכוי לנצח</small><span class="n">${pctW(winP(me, X.op))}</span></div>` : ""}</div></div></section>`);
+  }
+  const sw = me.swapped, nmOf = ids => ids.map(id => esc(surname(pOf(id).n))).join(", ");
+  if (sw) marked.push({id: sw.id, title: `${nmOf(sw.ins)} בהרכב${sw.outs.length ? ` במקום ${nmOf(sw.outs)}` : ""}`});
+  if (marked.length) html.push(`<section class="wmark s12" data-pt="dec" aria-label="מה שסימנת">${marked.map(a => `<div>${xi("check", 14)}<span>${S.swapNo?.[a.id] ? "החלטת להשאיר" : "סימנת כבוצע"}: ${a.title}${S.swapNo?.[a.id] ? "" : ". ירד מכאן כש-Sleeper יתעדכן"}</span><button type="button" class="btn un" onclick="wAct('back','${esc(a.id)}')">ביטול</button></div>`).join("")}</section>`);
 
-  // ---- 2. every open decision, by when it is due ----
-  const bar = (x, thr) => { if (x.lastFp == null || thr == null) return ""; const top = Math.max(thr, x.lastFp) * 1.12 || 1;
-    return `<span class="wbar${x.lastFp >= thr ? " ok" : ""}"><i style="width:${(x.lastFp / top * 100).toFixed(1)}%"></i><u style="right:${(thr / top * 100).toFixed(1)}%"></u></span>`; };
+  // ---- 2. every open starter with the plan after his next game, then the locked ones ----
   const inj = x => x.inj ? ` <span class="chip ${isOut(x.inj) ? "red" : "amb"}">${esc(injTxt(x.inj))}</span>` : "";
-  const missNote = x => { const im = ifMiss(x); return !im ? "" : im.flip ? `<small class="wmiss on">אם יחמיץ: לנעול (סף ${f1(im.miss)})</small>` : `<small class="wmiss">אם יחמיץ: סף ${f1(im.miss)}</small>`; };
+  const missNote = x => { const im = ifMiss(x); return !im || live(x) || x.pass ? "" : im.flip ? `<small class="wmiss on">אם יחמיץ: לנעול (סף ${f1(im.miss)})</small>` : ""; };
   const slotOf = x => SLOTS[me.st.indexOf(x)] || "";
-  const trow = x => { const d = dec(x), thr = barOf(x), gap = x.lastFp != null && thr != null ? x.lastFp - thr : null;
+  const decOf = x => x.pass === "wait" ? {k: "wait", t: "לחכות, כמו שבחרת"} : x.pass === "miss" ? {k: "wait", t: "לחכות למשחק הבא"} : x.unconf ? {k: "chk", t: "לא נעול ב-Sleeper"} : dec(x);
+  const locks = st.filter(x => x.locked).sort((a, b) => (b.pts || 0) - (a.pts || 0));
+  // what locking now is worth against waiting: the score in hand less what the games to come are worth
+  const diff = x => { if (x.lastFp == null || live(x) || x.pass) return null; const o = lockOutcomes(x, me, X.op); return {d: x.lastFp - o.wait.x, a: o.wait.win, b: o.lock.win}; };
+  const trow = x => { const thr = barOf(x), o = diff(x);
     return `<tr class="${x === h ? "wnx" : ""}"><td style="text-align:right"><div class="pl">${hsI(x.id, 40)}<div><b>${pName(x)}</b>${inj(x)}<small>${esc(x.team)} · ${esc(slotOf(x))}</small></div></div></td>
       <td><span class="wt">${esc(whenTxt(x))}</span><small class="dim">${live(x) ? "" : `${untilTxt(nextTip(x))} · `}${vsTxt(x)}</small></td>
       <td class="num">${x.left.length}<span class="dim">/${x.g.length}</span></td><td class="num b">${x.lastFp != null ? f1(x.lastFp) : `<span class="dim">·</span>`}</td>
-      <td class="num pj">${thr != null ? f1(thr) : `<span class="dim">·</span>`}${x.lastFp == null && thr != null ? `<small class="dim">אחרי המשחק</small>` : ""}</td>
-      <td class="wgp">${gap == null ? `<span class="dim">·</span>` : `<span class="n ${gap >= 0 ? "gd" : "lo"}">${sgn(gap)}</span>${bar(x, thr)}`}</td>
-      <td>${decChip(d)}${missNote(x)}${wLockBtns(x)}</td></tr>`; };
-  const prow = x => { const d = dec(x), thr = barOf(x);
-    return `<div class="pfr wpr"><span class="pa">${hsI(x.id, 40)}${tlI(x.team)}</span><div class="tx"><b>${pName(x)}</b><small>${esc(whenTxt(x))} · ${vsTxt(x)} · נשארו ${x.left.length}${x.inj ? ` · ${esc(injTxt(x.inj))}` : ""}</small>${missNote(x)}${wLockBtns(x)}</div>
-      <div class="wpv">${decChip(d)}<small class="n">${x.lastFp != null ? f1(x.lastFp) : "·"} / <span class="mdl">${thr != null ? f1(thr) : "·"}</span></small></div></div>`; };
-  const tbl = `<section class="blk s8 wdec" data-pt="dec" aria-label="ההחלטות השבוע"><div class="bh"><h2>ההחלטות השבוע</h2><span class="meta">${open.length} פתוחים · ${nLocked} נעולים${nDone ? ` · ${nDone} סיימו` : ""} · לפי שעת המשחק</span></div>
-    ${open.length ? `<div class="tsc dk-only"><table class="tb wtb"><thead><tr><th style="text-align:right">שחקן</th><th>עד</th><th>נשארו</th><th>ביד</th><th title="ניקוד שמעליו כדאי לנעול">סף</th><th>פער</th><th>מה לעשות</th></tr></thead><tbody>${open.map(trow).join("")}</tbody></table></div>
-      <div class="plist ph-only">${open.map(prow).join("")}</div>` : `<p class="wok">${xi("check", 16)}כל הפותחים נעולים או סיימו את השבוע.</p>`}
-    <div class="note">סף = הניקוד שמעליו נועלים, לפי המשחקים שנשארו לו. "אם יחמיץ" = הסף אם יפספס את המשחק הקרוב.</div></section>`;
+      <td class="num pj">${x.lastFp != null && thr != null ? f1(thr) : `<span class="dim">·</span>`}</td>
+      <td class="wgp">${!o ? `<span class="dim">·</span>` : `<span class="n ${o.d >= 0 ? "gd" : "lo"}">${sgn(o.d)}</span>${o.a != null && pctW(o.a) !== pctW(o.b) ? `<small class="dim">ניצחון ${pctW(o.a)} ← ${pctW(o.b)}</small>` : ""}`}</td>
+      <td>${decChip(decOf(x))}<small class="waf">${after(x)}</small>${missNote(x)}</td><td>${choice(x)}</td></tr>`; };
+  const lrow = x => `<tr class="wlkd"><td style="text-align:right"><div class="pl">${hsI(x.id, 40)}<div><b>${pName(x)}</b><small>${esc(x.team)} · ${esc(slotOf(x))}</small></div></div></td>
+      <td colspan="2"><small class="dim">${x.lockedOn ? `המשחק של ${dLbl(x.lockedOn)}` : ""}</small></td><td class="num b">${f1(x.pts || 0)}</td><td colspan="3"><span class="wrec"><i></i>נעול${x.conf ? "" : ". מחכה לאישור מ-Sleeper"}</span></td><td>${choice(x)}</td></tr>`;
+  const prow = x => { const thr = barOf(x);
+    return `<div class="pfr wpr${x === h ? " hl" : ""}"><span class="pa">${hsI(x.id, 40)}${tlI(x.team)}</span><div class="tx"><b>${pName(x)}</b><small>${esc(whenTxt(x))} · ${vsTxt(x)} · נשארו ${x.left.length}${x.inj ? ` · ${esc(injTxt(x.inj))}` : ""}</small><small class="waf">${after(x)}</small>${missNote(x)}${choice(x)}</div>
+      <div class="wpv">${decChip(decOf(x))}<small>${x.lastFp != null ? `<span class="n">${f1(x.lastFp)}</span> ביד${thr != null ? ` · סף <span class="n mdl">${f1(thr)}</span>` : ""}` : "עוד בלי ניקוד"}</small></div></div>`; };
+  const plrow = x => `<div class="pfr wpr"><span class="pa">${hsI(x.id, 40)}${tlI(x.team)}</span><div class="tx"><b>${pName(x)}</b><small>${x.lockedOn ? `המשחק של ${dLbl(x.lockedOn)}` : ""}</small>${choice(x)}</div><div class="wpv"><span class="wrec"><i></i>נעול</span><small><span class="n">${f1(x.pts || 0)}</span></small></div></div>`;
+  html.push(`<section class="blk s12 wdec" data-pt="dec" aria-label="הפותחים שלך השבוע"><div class="bh"><h2>הפותחים שלך השבוע</h2><span class="meta">${open.length} פתוחים · ${nLocked} נעולים${nDone ? ` · ${nDone} סיימו` : ""}</span></div>
+    ${open.length || locks.length ? `<div class="tsc dk-only"><table class="tb wtb"><thead><tr><th style="text-align:right">שחקן</th><th>המשחק הבא</th><th>נשארו</th><th>ביד</th><th title="ניקוד שמעליו כדאי לנעול">סף</th><th title="כמה נקודות צפויות מרוויחים או מפסידים אם נועלים עכשיו במקום לחכות">נעילה עכשיו</th><th>מה לעשות</th><th>הבחירה שלך</th></tr></thead><tbody>${open.map(trow).join("")}${locks.length ? `<tr class="sec"><td colspan="8">נעולים · ${locks.length}</td></tr>${locks.map(lrow).join("")}` : ""}</tbody></table></div>
+      <div class="plist ph-only">${open.map(prow).join("")}${locks.map(plrow).join("")}</div>` : `<p class="wok">${xi("check", 16)}כל הפותחים סיימו את השבוע.</p>`}
+    <div class="note">סף = הניקוד שמעליו נועלים, לפי המשחקים שנשארו לו. "נעילה עכשיו" = הניקוד שביד פחות מה שצפוי אם מחכים. מתחת לסף לא צריך ללחוץ על כלום.</div></section>`);
 
-  // ---- 3. the lineup before the next slate: empty slots, starters worth 0, and who to put in (todayPlan) ----
-  const fixes = [];
-  me.st.forEach((x, i) => {
-    if (!x) fixes.push({t: `משבצת ${SLOTS[i]} ריקה`, s: "להכניס שחקן שמשחק השבוע"});
-    else if (x.locked || live(x)) return;
-    else if (!x.g.length) fixes.push({x, t: `${surname(x.p.n)} בלי משחקים השבוע`, s: `${SLOTS[i]} · בהרכב הוא שווה 0`});
-    else if (!x.left.length && x.lastFp == null) fixes.push({x, t: `${surname(x.p.n)} סיים בלי ניקוד`, s: `${SLOTS[i]} · לתת את המשבצת למי שעוד משחק`});
-    else if (isOut(x.inj) && x.lastFp == null && x.left.length) fixes.push({x, t: `${surname(x.p.n)} ${injTxt(x.inj)}`, s: `${SLOTS[i]} · בהרכב הוא שווה 0`});
-  });
-  const slateTxt = plan && plan.slate ? (plan.slate === Wm.today ? "הלילה" : dLbl(plan.slate)) : "";
-  const nTonight = plan && plan.tonight ? [...plan.tonight.keys()].filter(id => stIds.has(id)).length : 0;
-  const pl = x => `<span class="wpi">${hsI(x.id, 30)}<b>${esc(surname(x.p.n))}</b>${plan.worth && plan.worth(x) != null ? `<span class="n">${f1(plan.worth(x))}</span>` : ""}</span>`;
-  const lineup = `<section class="blk" aria-label="ההרכב"><div class="bh"><h2>${slateTxt ? `ההרכב ל${slateTxt === "הלילה" ? "הלילה" : `-${slateTxt}`}` : "ההרכב"}</h2>${plan && plan.at ? `<span class="meta">עד ${ilTime(plan.at)}</span>` : ""}</div>
-    ${plan && plan.ins.length ? `<div class="wln"><small>להכניס</small><div>${plan.ins.map(pl).join("")}</div><small>להוציא</small><div>${plan.outs.map(pl).join("") || `<span class="dim">משבצת ריקה</span>`}</div></div>` : ""}
-    ${fixes.map(f => `<div class="lli wfx">${f.x ? hsI(f.x.id, 36) : `<span class="wfi">${xi("alert", 16)}</span>`}<div><b>${esc(f.t)}</b><small>${esc(f.s)}</small></div></div>`).join("")}
-    ${!(plan && plan.ins.length) && !fixes.length ? `<p class="wok">${xi("check", 16)}ההרכב מסודר${slateTxt ? `. ${nTonight} מהפותחים שלך משחקים ${slateTxt === "הלילה" ? "הלילה" : `ב-${slateTxt}`}` : ""}.</p>` : ""}</section>`;
-
-  html.push(tbl, `<div class="side s4 wside" data-pt="dec">${lineup}</div>`, ...lockBoardHtml(X));
+  html.push(...lockBoardHtml(X));
   out.innerHTML = html.join("");
   applyPT(out, "watch");
 }

@@ -1040,3 +1040,76 @@ body.app2 #clock>span:nth-of-type(1),body.app2 #clock>span:nth-of-type(3){direct
 @media (max-width:1180px){body.app2 #clock>span:nth-of-type(1),body.app2 #clock>span:nth-of-type(3){display:none}}
 body.app2 #clock>img,body.app2 #clock>b,body.app2 #clock>.pc{flex:none}
 body.app2 #clock b.op{display:inline-block;grid-template-columns:none;gap:0}   /* a global .op (app.html, another block) made the score a 26px grid */
+
+/* ---------- the locks screen as a queue of tasks (23.12.2026): one task, what each answer does, then what it changed ---------- */
+.sx .wnow{padding:18px 22px}
+.sx .wtask{display:flex;align-items:center;gap:24px}
+.sx .wtask>.wht{flex:1}
+.sx .wtask>.whp{flex:none}
+.sx .wtask>.wln{margin:0;flex:0 1 auto}
+.sx .wtask .whd{min-width:150px}
+.sx .wnow .whd .btn.lk,.sx .wlk .btn.lk{background:var(--now);border-color:var(--now-edge);color:var(--now-ink);font-weight:700}
+.sx .wnow.calm .wht>b{font-size:19px}
+.sx .wcalm{width:48px;height:48px;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--s2);color:var(--good-tx)}
+.sx .wopts{display:grid;grid-template-columns:repeat(2,minmax(176px,1fr));gap:10px;flex:none}
+.sx .wopt{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:12px 14px;border:1px solid var(--ln3);border-radius:12px;background:var(--s1);color:var(--tx);font:inherit;text-align:right;cursor:pointer;transition:background .15s,border-color .15s,transform .1s}
+.sx .wopt .t{display:flex;align-items:center;gap:6px;width:100%;font-size:15px;font-weight:700}
+.sx .wopt .t em{margin-inline-start:auto;font-style:normal;font-size:12px;font-weight:600}
+.sx .wopt .n{font-size:26px;line-height:1.25}
+.sx .wopt small{font-size:12.5px;color:var(--tx2)}
+.sx .wopt.rec{background:var(--now);border-color:var(--now-edge);color:var(--now-ink)}
+.sx .wopt.rec small{color:inherit}
+.sx .wopt:hover{border-color:var(--tx3)}
+.sx .wopt:active,.sx .wlk .btn:active,.sx .whd .btn:active{transform:scale(.97)}
+.sx .wq{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:16px;padding-top:12px;border-top:1px solid var(--ln2)}
+.sx .wq small{font-size:12.5px;color:var(--tx3);margin-inline-end:4px}
+.sx .wq button{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:3px 11px;border:1px solid var(--ln);border-radius:9px;background:var(--s1);color:var(--tx2);font:600 13px Heebo,sans-serif;cursor:pointer}
+.sx .wq button:hover{background:var(--s2)}
+.sx .wq button.on{border-color:var(--tx);color:var(--tx)}
+.sx .wdone{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:11px 18px;border-radius:12px;background:var(--tx);color:var(--on-tx);animation:wdone .22s ease-out}
+.sx .wdone>svg{flex:none}
+.sx .wdone>div{flex:1;min-width:0}
+.sx .wdone b{display:block;font-size:15px}
+.sx .wdone small{font-size:13px;opacity:.86}
+.sx .wdone .btn{background:none;border-color:color-mix(in srgb,var(--on-tx) 45%,transparent);color:inherit}
+.sx .wdone .btn:hover{background:color-mix(in srgb,var(--on-tx) 14%,transparent)}
+.sx .wdone .btn.g{border-color:transparent}
+@keyframes wdone{from{opacity:0;transform:translateY(-6px)}}
+@media (prefers-reduced-motion:reduce){.sx .wdone{animation:none}.sx .wopt,.sx .wlk .btn{transition:none}}
+.sx .wmark{grid-column:1/-1;display:flex;flex-direction:column;gap:6px}
+.sx .wmark>div{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--tx2)}
+.sx .wmark svg{flex:none;color:var(--good-tx)}
+.sx .wtb .wlk{margin:0;align-items:center;justify-content:center;flex-wrap:nowrap}
+.sx .wlk .wpk{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:700;white-space:nowrap}
+.sx .wlk .wpk.lk svg{color:var(--good-tx)}
+.sx .wlk .wpk.ms{color:var(--bad-tx)}
+.sx .btn.un{height:26px;padding:0 8px;border-color:transparent;background:none;color:var(--tx3);font-size:12.5px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.sx .btn.un:hover{color:var(--tx);background:var(--s2)}
+.sx .wtb .wlk .btn{gap:6px}
+.sx .waf{display:block;font-size:12.5px;color:var(--tx2)}
+.sx .wtb tr.wlkd td{background:var(--s2)}
+@media (max-width:1180px){
+  .sx .wtask{flex-wrap:wrap;gap:14px 18px}
+  .sx .wtask>.wopts,.sx .wtask>.whd{flex:1 1 100%}
+  .sx .wtask>.whd{flex-direction:row}
+  .sx .wtask>.whd .btn{flex:1}
+}
+@media (max-width:820px){
+  .sx .wnow{padding:14px}
+  .sx .wtask>.whp{width:64px;height:64px}
+  .sx .wtask>.wht{flex:1 1 200px}
+  .sx .wtask>.wln,.sx .wtask>.whn{flex:1 1 100%}
+  .sx .wopts{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .sx .wopt{padding:11px 12px}
+  .sx .wtask>.whd .btn{height:44px}
+  .sx .wq small{display:none}
+  .sx .wq button{min-height:40px}
+  .sx .wtask>.whp .tl{width:22px;height:22px;bottom:3px;inset-inline-start:3px}
+  .sx .wpr .wlk .btn{height:36px}
+  .sx .wdone{padding:11px 14px;gap:8px}
+  .sx .wdone .btn.g{display:none}
+  .sx .wpr .waf{white-space:normal!important}
+}
+/* .wt is also the time in the table (display:block): keep the buttons in a row */
+.sx .btn.wt{display:inline-flex;font:600 13px Heebo,sans-serif}
+.sx .wnow .wht>b *{font-size:inherit;font-weight:inherit}
