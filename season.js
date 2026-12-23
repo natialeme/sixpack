@@ -73,7 +73,7 @@ function dayBefore(team, date){
   const d = new Date(date + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 1);
   return TEAM_DAYS.s.has(team + "|" + d.toISOString().slice(0, 10));
 }
-const gameQ = (q, team, left, inj) => left.map((g, i) => q * (dayBefore(team, g.date) ? B2B_Q : 1) * (i === 0 && !g.live && isGtd(inj) ? GTD_Q : 1));
+const gameQ = (q, team, left, inj) => left.map((g, i) => q * (dayBefore(team, g.date) ? B2B_Q : 1) * (i === 0 && !g.live ? (isOut(inj) ? 0 : isGtd(inj) ? GTD_Q : 1) : 1));
 // m learns from this season (24.10.2026). Minutes and each stat per minute are blended on their own with every game he
 // has played this season (this week's finished games too), then scored in the league's scoring:
 //   minutes = (K_STAT.min * pre minutes + his minutes) / (K_STAT.min + games)
@@ -256,7 +256,7 @@ async function loadEspnInjuries(force){
       m[n] = {status: x.status, short: x.shortComment || "", long: x.longComment || "", date: x.date, ret: ((x.details || {}).returnDate) || null,
         type: ((x.details || {}).type) || "", team: ESPN_TEAM[x.athlete?.team?.abbreviation] || x.athlete?.team?.abbreviation || ""};
     }));
-    ESPN.inj = m; ESPN.injErr = false;
+    ESPN.inj = m; ESPN.injErr = false; ESPN.injSuccessAt=Date.now();
   } catch (e) { ESPN.injErr = true; }
 }
 // names are the only key shared by ESPN and Sleeper
@@ -270,7 +270,18 @@ function idByName(name){
   }
   return NAMEIDX.get(normName(name)) || null;
 }
-const espnInjOf = id => { const p = pOf(id); return (ESPN.inj && ESPN.inj[normName(p.n)]) || null; };
+function espnInjOf(id){
+  const p=pOf(id), entry=ESPN.inj && ESPN.inj[normName(p.n)];
+  if(!entry || entry.team!==teamOf(id) || ASOF) return null;
+  const age=Date.now()-Date.parse(entry.date), freshReport=ESPN.injSuccessAt && Date.now()-ESPN.injSuccessAt<=6*3600e3;
+  const reevaluation=/re-?evaluat|reassess|re-?examin/i.test(`${entry.short} ${entry.long}`);
+  const qualifier=entry.short.match(/(?:is|listed as|downgraded to|ruled)\s+(out|doubtful|questionable)\b/i)?.[1];
+  const status=qualifier ? qualifier[0].toUpperCase()+qualifier.slice(1).toLowerCase() : entry.status;
+  const gameOnly=/\b(?:out|doubtful|questionable|probable|available)\b[^.]*\b(?:game|contest|matchup)\b/i.test(entry.short) || /^(questionable|day-to-day|gtd|probable|doubtful)$/i.test(status);
+  const rawReturn=entry.ret?.slice(0,10) || null;
+  const usableReturn=freshReport && age>=0 && age<=7*DAY && rawReturn && rawReturn>=todayUS() && !reevaluation && !gameOnly;
+  return {...entry,status,ret:usableReturn ? rawReturn : null,rawReturn,reevaluation,gameOnly,freshStatus:!!freshReport && age>=0 && age<=2*DAY};
+}
 const retTxt = r => { if (!r) return ""; const d = new Date(r + "T12:00:00Z"); return `חזרה משוערת ${d.getUTCDate()}.${d.getUTCMonth() + 1}`; };
 
 // ---------- the league's scoring vs the model's ----------
@@ -459,10 +470,19 @@ function noteReads(D, reads){
 }
 
 // ---------- model of the week ----------
-const injOf = id => { const x = SEA.pl && SEA.pl[id]; return x && x.injury_status ? {s: x.injury_status, part: x.injury_body_part || "", note: x.injury_notes || "", at: x.news_updated || 0} : null; };
-const isOut = i => i && /^(out|ir|sus|pup|doubtful)$/i.test(i.s);
+const injOf = id => {
+  if(ASOF) return null;
+  const x=SEA.pl && SEA.pl[id], sleeper=x?.injury_status ? {s:x.injury_status,part:x.injury_body_part || "",note:x.injury_notes || "",at:x.news_updated || 0,source:"Sleeper"} : null;
+  const e=espnInjOf(id);
+  const extra=e?.freshStatus && /^(out|doubtful|suspension|questionable|day-to-day|gtd)$/i.test(e.status);
+  // a report about one game says nothing once a game of his team that started after it is over
+  if(extra && e.gameOnly && SEA.sch?.games.some(g => g.status==="complete" && [g.home.team,g.away.team].includes(e.team) && tipAt(e.team,g.date) > Date.parse(e.date))) return sleeper;
+  if(extra && (!sleeper || !isOut(sleeper) && /^(out|doubtful|suspension)$/i.test(e.status))) return {s:e.status,part:e.type,note:e.short,at:Date.parse(e.date),source:"ESPN"};
+  return sleeper;
+};
+const isOut = i => i && /^(out|ir|sus|suspension|pup|doubtful)$/i.test(i.s);
 const injCls = i => !i ? "" : isOut(i) ? "out" : "q";
-const injTxt = i => !i ? "" : ({Out: "בחוץ", IR: "IR", Sus: "מושעה", Questionable: "בספק", Doubtful: "כנראה לא ישחק", "Day-To-Day": "יום-יום", DTD: "יום-יום", GTD: "החלטה לפני המשחק"}[i.s] || i.s);
+const injTxt = i => !i ? "" : ({Out: "בחוץ", IR: "IR", Sus: "מושעה", Suspension: "מושעה", Questionable: "בספק", Doubtful: "כנראה לא ישחק", "Day-To-Day": "יום-יום", DTD: "יום-יום", GTD: "החלטה לפני המשחק"}[i.s] || i.s);
 function pOf(id){
   const p = PMAP.get(id);
   if (p) return p;
@@ -493,6 +513,8 @@ function weekModel(D){
 }
 
 const PRESS_MS = 5 * 60e3;     // how long a press holds before Sleeper's real locks decide
+// "out for Wednesday's game": the games after it count, unless the same report gives a later return or a re-evaluation
+const gameOnlyLeft = (r, left) => r.reevaluation ? 0 : left.filter((g, i) => i > 0 && (!r.rawReturn || g.date >= r.rawReturn)).length;
 function pState(id, Wm, mp, week){
   const p = pOf(id), team = teamOf(id), inj = injOf(id);
   const ms = Wm.st[id] || {};
@@ -553,13 +575,13 @@ function pState(id, Wm, mp, week){
   if (locked) pending = null;
   const out = isOut(inj);
   const matched = out && !ASOF ? espnInjOf(id) : null;
-  const report = matched?.team===team && !ESPN.injErr ? matched : null;
+  const report = matched?.team===team ? matched : null;
   const returnDay = ["Out","Doubtful","Suspension"].includes(report?.status) ? report.ret?.slice(0,10) : null;
-  const k = out ? left.filter((game,i) => i > 0 && returnDay && game.date >= returnDay).length : left.length;
+  const k = out ? report?.gameOnly && report.freshStatus ? gameOnlyLeft(report, left) : left.filter((game,i) => i > 0 && returnDay && game.date >= returnDay).length : left.length;
   // 23.12.2026 (Nati: "the model doesn't react to my decisions"): "מחכה" / "פספסתי" on his latest game give that score up,
   // and so does the tip-off of his next game. From then on he is worth the games still to come, not the score in hand.
   const lk = `lock|${week}|${id}|${lastDate}`;
-  const pass = locked || !lastDate || !S.ack?.[lk] ? null : S.lockMiss?.[lk] ? "miss" : "wait";
+  const pass = locked || !lastDate ? null : S.lockMiss?.[lk] ? "miss" : S.lockWait?.[lk] ? "wait" : null;
   const gone = !locked && left.length > 0 && (!!pass || g.some(x => x.live));
   const exp = locked ? (pts || 0) : gone ? V[k] || 0 : !k ? (pts || 0) : lastFp != null ? Math.max(lastFp, V[k]) : V[k];
   // conf: Sleeper itself shows the lock. unconf: "נעלתי" was pressed on his latest game, and Sleeper, read since, shows him open
@@ -581,6 +603,27 @@ function pState(id, Wm, mp, week){
     today: g.find(x => x.today && !x.done) || null, wkMin, nextGames: (Wm.pjN[id] || []).length};
 }
 
+// Which of my players' games were played in the lineup (23.12.2026): a game from the bench never counts and can't be locked.
+// pre = where he stood at the last look before that tip-off; post = at the first look after it, when nothing was seen before
+// (a starter benched later keeps his score's game as a lineup game). Unknown = as if in the lineup.
+function noteLineup(X){
+  if (ASOF || !X?.me?.mp) return;
+  const w = X.D.week, now = Date.now(), on = new Set((X.me.mp.starters || []).filter(id => id && id !== "0"));
+  if (S.lineSeen?.w !== w) S.lineSeen = {w, pre: {}, post: {}};
+  [...X.me.st.filter(Boolean), ...X.me.bench].forEach(x => {
+    const g = x.left[0], d = x.played.at(-1)?.date;
+    if (g && !g.live && tipAt(x.team, g.date) > now) S.lineSeen.pre[`${x.id}|${g.date}`] = +on.has(x.id);
+    if (d) S.lineSeen.post[`${x.id}|${d}`] ??= +on.has(x.id);
+  });
+}
+const benchGame = (w, id, d) => { const s = S.lineSeen, k = `${id}|${d}`; return !!s && s.w === w && (s.pre[k] ?? s.post[k]) === 0; };
+// a starter whose latest game was from the bench has no score in hand
+function noBenchScore(x, w){
+  if (!x || x.locked || ASOF || !x.lastDate || !x.left.length || !benchGame(w, x.id, x.lastDate)) return x;
+  const v = x.V[x.k] || 0;
+  return {...x, benchFp: x.lastFp, lastFp: null, lastDate: null, pts: null, thr: null, pass: null, unconf: false, pending: null, uncertain: null,
+    exp: v, sdW: x.k ? x.sd * 0.7 : 0, act: isOut(x.inj) ? "out" : "ahead"};
+}
 function rosterOfUser(D, uid){ return D.rosters.find(r => r.owner_id === uid); }
 // "החלפתי" (23.12.2026): the lineup you marked counts at once, until Sleeper shows it or was read SWAP_MS after the press
 // and still shows the old one. Then Sleeper decides again, and the task comes back (computeAlerts).
@@ -595,7 +638,8 @@ function teamWeek(D, Wm, r){
   const mark = r.owner_id === MY_USER_ID ? swapOn(D.week, starters) : null;
   if (mark && mark.line.every(id => !id || (r.players || []).includes(id))) starters = mark.line;
   const reserve = new Set(r.reserve || []);
-  const st = starters.map(id => id ? pState(id, Wm, mp, D.week) : null);
+  const mine = r.owner_id === MY_USER_ID;
+  const st = starters.map(id => id ? (x => mine ? noBenchScore(x, D.week) : x)(pState(id, Wm, mp, D.week)) : null);
   const bench = (r.players || []).filter(id => !starters.includes(id) && !reserve.has(id)).map(id => pState(id, Wm, mp, D.week));
   const ir = [...reserve].map(id => pState(id, Wm, mp, D.week));
   // Lock-in: the score Sleeper shows counts locked games only. The API's points also add every unlocked starter's latest
@@ -647,7 +691,7 @@ function todayPlan(T){
   const tonight = new Map(fut.filter(x => next(x) === slate).map(x => [x.id, tipAt(x.team, slate)]));
   if (!slate || Math.min(...tonight.values()) - now >= 20 * 3600e3) return {ins: [], outs: [], slate: null};
   const lockedIds = new Set(st.filter(x => x && (x.locked || (x.act === "lock" && !x.pass) || (x.lastDate && x.mark === x.lastDate))).map(x => x.id));
-  const playing = new Set(st.filter(x => x && next(x) === slate && !tonight.has(x.id)).map(x => x.id));   // tipped off
+  const playing = new Set(st.filter(x => x && (x.g.some(g => g.live) || (next(x) && tipAt(x.team, next(x)) <= now))).map(x => x.id));   // tipped off, on any day
   const open = SLOTS.map((_, i) => i).filter(i => !st[i] || (!lockedIds.has(st[i].id) && !playing.has(st[i].id)));
   const worth = x => {
     if (tonight.has(x.id)) return stIds.has(x.id) ? r1(x.exp) + KEEP_MARGIN : x.act === "lock" || x.act === "wait" ? r1(x.thr) : r1(x.exp);
@@ -706,14 +750,25 @@ function formOf(p){
   return formMemo.by[p.id] = {n, scores, fc, m3, minAll, l3: n ? mean(last3.map(g => g[1])) : 0, fga: shots.length ? mean(shots) : null,
     ok: n >= 3 && today - dObj(log[n - 1][0]).getTime() <= 10 * DAY};
 }
-// Expected lock score from the distribution of completed appearances this season.
-function observedValue(scores,count){
-  if(!scores.length || !count) return 0;
-  let v=mean(scores);
-  for(let i=1;i<count;i++) v=mean(scores.map(score=>Math.max(score,v)));
-  return v;
+let marketWm = null;
+function marketProjection(p, Wm=marketWm){
+  const form=formOf(p);
+  if(form.market && form.market.wm===Wm) return form.market;
+  const log=seasonLog(p.id), fpg=p.fpg || (log.length ? mean(log.map(g=>g[1])) : 1) || 1;
+  const model=blendM(fpg,p.sd || Math.max(4,0.3*fpg),p.pl,log.map(g=>gameOf(g[1],g[3],g[4])));
+  const team=teamOf(p.id), q=Wm ? playQ(p.id,team,Wm) : 0.9;
+  return form.market={...model,q,team,wm:Wm};
 }
-const adjL=p=>observedValue(formOf(p).scores,3);
+function marketValue(p,dates,Wm,injury,forecast=marketProjection(p,Wm)){
+  if(!dates.length) return 0;
+  const {m,sd,q,team}=forecast;
+  const means=dates.map(date=>{
+    const pj=(Wm.pj[p.id] || []).find(g=>g.date===date && g.min>0);
+    return pj && !ASOF ? (m+pj.fp)/2 : m;
+  });
+  return lockV(m,Math.max(1,LOCK_SD*sd),dates.length,means,gameQ(q,team,dates.map(date=>({date})),injury)).at(-1);
+}
+const adjL=p=>{const f=marketProjection(p);return lockV(f.m,Math.max(1,LOCK_SD*f.sd),3,[],f.q).at(-1);};
 // why his name is worth a look: shown beside it, not part of the value
 function faWhy(x){
   const f = x.form, last = lastName(x.p.n), out = [];
@@ -732,7 +787,7 @@ function freeAgents(D, Wm, mineT){
   const waivers = {};
   D.tx.filter(t => t.status === "complete" && t.drops).forEach(t => Object.keys(t.drops).forEach(id => { const at = t.status_updated || t.created; if (now - at < clear) waivers[id] = Math.max(waivers[id] || 0, at + clear); }));
   const mineAll = mineT ? [...mineT.st.filter(Boolean), ...mineT.bench] : [];
-  const worst = mineAll.filter(x => !x.p.stub).sort((a, b) => formOf(a.p).fc - formOf(b.p).fc)[0] || null;
+  const worst = mineAll.filter(x => !x.p.stub).sort((a, b) => adjL(a.p) - adjL(b.p))[0] || null;
   const worstFc = worst ? formOf(worst.p).fc : 0;
   const nextWeek = SEA.sch.games.filter(g => g.week === D.week + 1);
   const list = B.players.filter(p => !rostered.has(p.id)).map(p => {
@@ -748,10 +803,10 @@ function freeAgents(D, Wm, mineT){
     const nextMinutes = (Wm.pj[p.id] || []).find(g => g.date === nextDate)?.min;
     const role = latest && dObj(Wm.today) - dObj(latest[0]) <= 7 * DAY ?
       SixDecisions.role(log.map(g => g[3]/60), p.pl?.min || p.min, nextMinutes) : null;
-    const wkMin = mean((Wm.pj[p.id] || []).map(x => x.min)), form = formOf(p);
+    const wkMin = mean((Wm.pj[p.id] || []).map(x => x.min)), form = formOf(p), forecast = marketProjection(p,Wm);
     return {p, team, dates:eligible.map(g=>g.date), datesNext:eligibleNext, inj: injOf(p.id), left, games: sch.length, next, role, wkMin, actualMin: actualMinutes(p.id, p), dMin: wkMin && p.min ? wkMin - p.min : 0,
       trend: trend[p.id] || 0, waiverUntil: waivers[p.id] || null, val: adjL(p), gain: worst ? adjL(p) - adjL(worst.p) : 0,
-      form, fc: form.fc, fcGain: worst ? form.fc - worstFc : 0, hot: !!worst && form.ok && form.l3 >= form.fc + 3 && form.l3 >= worstFc + SWAP_MIN && form.m3 >= form.minAll - 2};
+      form, forecast, fc: forecast.m, fcGain: worst ? forecast.m - worst.m : 0, hot: !!worst && form.ok && form.l3 >= form.fc + 3 && form.l3 >= worstFc + SWAP_MIN && form.m3 >= form.minAll - 2};
   });
   return {list, worst, mineAll, trend, rostered};
 }
@@ -761,22 +816,22 @@ let swapMemo = {key: "", list: []};
 function bestSwaps(X, n = 3, weekly = false){
   const roster = [...X.me.st.filter(Boolean), ...X.me.bench];
   const historyReady=Array.from({length:X.D.week-1},(_,i)=>i+1).every(w=>HIST.weeks?.[w] && !HIST.partial[w]);
-  const free = !historyReady || X.D.txOk === false ? [] : X.fa.list.filter(c => c.form.ok && !isOut(c.inj));
+  const free = !historyReady || X.D.txOk === false ? [] : X.fa.list.filter(c => (c.form.ok || c.role && (c.role.confirmed || c.role.games>=2)) && !isOut(c.inj));
   const slots = X.D.lg.roster_positions.filter(s => !["BN","IR"].includes(s));
-  const value=(p,dates)=>observedValue(formOf(p).scores,dates.length);
+  const value=(p,dates,inj,forecast)=>marketValue(p,dates,X.Wm,inj,forecast);
   const nextGames = SEA.sch.games.filter(g => g.week === X.D.week + 1);
   const pool = roster.map(x => {
     const i = X.me.st.indexOf(x), live = x.g.some(g => g.live);
     const next = nextGames.filter(g => [g.home.team,g.away.team].includes(x.team)).map(g=>g.date).sort();
     const form=formOf(x.p);
-    const remaining=observedValue(form.scores,x.k);
-    const current=x.locked||live ? (x.pts??0) : Math.max(remaining,x.lastFp??remaining);
-    return {id:x.id, actual:form.fc, pos:x.p.pos || [], keep:!!(x.locked || x.pending || x.uncertain || live), protect:!!(x.p.stub || form.n<3 || isOut(x.inj)),
+    const remaining=x.V[x.k] || 0;
+    const current=x.locked||live ? (x.pts??0) : x.pass ? remaining : Math.max(remaining,x.lastFp??remaining);
+    return {id:x.id, long:adjL(x.p), pos:x.p.pos || [], keep:!!(x.locked || x.pending || x.uncertain || live), protect:!!(x.p.stub || form.n<3 || isOut(x.inj)),
       fixed:i >= 0 && (x.lastFp != null || live || x.locked) ? i : -1,
-      remaining, score:[i >= 0 ? current : remaining, isOut(x.inj) ? 0 : value(x.p,next)]};
+      remaining, score:[i >= 0 ? current : remaining, isOut(x.inj) ? 0 : value(x.p,next,null)]};
   });
-  const candidates = free.map(c => ({id:c.p.id, actual:c.form.fc, pos:c.p.pos || [], fixed:-1,
-    score:[value(c.p,c.dates), value(c.p,c.datesNext)]}));
+  const candidates = free.map(c => ({id:c.p.id, long:c.val, pos:c.p.pos || [], fixed:-1,
+    score:[value(c.p,c.dates,c.inj,c.forecast), value(c.p,c.datesNext,null,c.forecast)]}));
   const key = JSON.stringify([slots,pool,candidates]);
   if (swapMemo.key !== key) {
     swapMemo = {key, results:SixDecisions.swaps(pool,candidates,slots)};
@@ -787,10 +842,10 @@ function bestSwaps(X, n = 3, weekly = false){
     let missGain=null;
     if(weekly && c.dates.length){
       const row=candidates.find(p=>p.id===r.add);
-      const after=pool.filter(p=>p.id!==r.drop).concat({...row,score:[value(c.p,c.dates.slice(1)),row.score[1]]});
+      const after=pool.filter(p=>p.id!==r.drop).concat({...row,score:[value(c.p,c.dates.slice(1),null,c.forecast),row.score[1]]});
       missGain=SixDecisions.starters(after,slots,0).total-SixDecisions.starters(pool,slots,0).total;
     }
-    return {c,d,g:r.total,thisWeek:r.gains[0],nextWeek:r.gains[1],missGain};
+    return {c,d,g:r.total,thisWeek:r.gains[0],nextWeek:r.gains[1],missGain,dropCost:r.dropCost,net:r.net};
   });
 }
 
@@ -804,6 +859,11 @@ function bestSwaps(X, n = 3, weekly = false){
 // the model's spread pulled toward his own games' spread. The stream is locked when S beats the bar, so only that game
 // counts: a later game he plays is ignored (a conservative value). Locked, pending or playing slots are closed.
 const STREAM_SD_K = 4;        // how many games the model's spread counts for against his own games' spread
+function streamDropChoices(me){
+  return me.bench.filter(x=>!x.p.stub && !x.locked && !x.pending && !x.uncertain && !x.g.some(g=>g.live))
+    .map(x=>({x,done:!x.left.length,v:adjL(x.p)}))
+    .sort((a,b)=>(a.v-(a.done?0.5:0))-(b.v-(b.done?0.5:0))).slice(0,2);
+}
 function streamTonight(X){
   const {D, Wm, me, fa} = X, now = ASOF ? dObj(ASOF).getTime() : Date.now();
   const slate = Wm.dates.find(d => d >= Wm.today && Object.entries(Wm.byTeam).some(([t, a]) => a.some(g => g.date === d && !g.done && !g.live && tipAt(t, d) > now)));
@@ -818,24 +878,43 @@ function streamTonight(X){
     if (x.g.some(g => g.live) || x.g.some(g => g.date === slate && (g.done || tipAt(x.team, slate) <= now))) return {i, slot, x, open: false, why: "playing", val: x.pts || 0};
     const tonight = x.left[0] && x.left[0].date === slate && !isOut(x.inj);
     let bar = x.exp;
-    if (tonight) { const k = Math.max(0, x.k - 1), v = x.V[k] || 0; bar = x.lastFp != null ? Math.max(x.lastFp, v) : v; }
+    if (tonight) { const k = Math.max(0, x.k - 1), v = x.V[k] || 0; bar = x.lastFp != null && !x.pass ? Math.max(x.lastFp, v) : v; }
     return {i, slot, x, open: true, bar, base: x.exp, tonight};
   });
   const open = slots.filter(s => s.open);
+  const streamModel=(id,team,inj,m,sd,scores)=>{
+    const pj=(Wm.pj[id] || []).find(r=>r.date===slate);
+    if(pj && !(pj.min>0) && !ASOF) return null;
+    return {mu:pj && pj.min>0 && !ASOF ? (m+pj.fp)/2 : m,sd:Math.max(3,sdOf(sd,scores)),
+      q:gameQ(playQ(id,team,Wm),team,[{date:slate}],inj)[0]};
+  };
+  const withGame=(f,bar)=>{
+    const z=(f.mu-bar)/f.sd;
+    return bar+f.q*((f.mu-bar)*Phi(z)+f.sd*phi(z));
+  };
+  // Before paying for a pickup, compare the same one-game opportunity already on the bench.
+  for(const o of open){
+    o.benchmark=o.base;
+    for(const x of me.bench){
+      if(x.locked || x.pending || x.uncertain || isOut(x.inj) || !elig(x.p,o.slot) || !x.left.some(g=>g.date===slate && !g.live && tipAt(x.team,slate)>now)) continue;
+      const f=streamModel(x.id,x.team,x.inj,x.m,x.sd,formOf(x.p).scores);
+      if(!f) continue;
+      const v=withGame(f,o.bar);
+      if(v>o.benchmark){o.benchmark=v;o.bench=x;}
+    }
+  }
   const list = [];
   fa.list.forEach(c => {
     if (c.dates[0] !== slate || isOut(c.inj) || c.p.stub) return;
-    const pj = (Wm.pj[c.p.id] || []).find(r => r.date === slate);
-    if (pj && !(pj.min > 0) && !ASOF) return;                  // Sleeper projects no minutes tonight
     const s = pState(c.p.id, Wm, null, D.week);
-    const mu = pj && pj.min > 0 && !ASOF ? (s.m + pj.fp) / 2 : s.m;
-    const sd = Math.max(3, sdOf(s.sd, c.form.scores));
-    const q = playQ(c.p.id, c.team, Wm) * (isGtd(c.inj) ? GTD_Q : 1);
+    const f=streamModel(c.p.id,c.team,c.inj,s.m,s.sd,c.form.scores);
+    if(!f) return;
+    const {mu,sd,q}=f;
     const above = t => q * (1 - Phi((t - mu) / sd));
     let best = null;
     open.forEach(o => {
       if (!elig(c.p, o.slot)) return;
-      const z = (mu - o.bar) / sd, E = q * (o.bar + (mu - o.bar) * Phi(z) + sd * phi(z)) + (1 - q) * o.bar, gain = E - o.base;
+      const gain = withGame(f,o.bar) - o.benchmark;
       if (!best || gain > best.gain) best = {o, gain};
     });
     if (!best) return;
@@ -847,10 +926,9 @@ function streamTonight(X){
   // locked score stays with its slot only while he is on the roster). Done for the week breaks a near tie only: a star
   // out this week is still not the one to let go (05.12.2026: the first version offered Kawhi Leonard).
   const spots = D.lg.roster_positions.filter(p => p !== "IR").length, used = (X.myR.players || []).length - (X.myR.reserve || []).length;
-  const drop = used < spots ? null : me.bench.filter(x => !x.p.stub).map(x => ({x, done: !x.left.length, v: adjL(x.p)}))
-    .sort((a, b) => (Math.abs(a.v - b.v) < 1 ? b.done - a.done : 0) || (a.v - b.v))[0] || null;
+  const dropChoices=streamDropChoices(me), drop=used<spots ? null : dropChoices[0] || null;
   const first = Math.min(...Object.keys(Wm.byTeam).filter(t => (Wm.byTeam[t] || []).some(g => g.date === slate && !g.done)).map(t => tipAt(t, slate)));
-  return {slate, slots, open, list, drop, first: Number.isFinite(first) ? first : null};
+  return {slate, slots, open, list, drop, dropChoices, needsDrop:used>=spots, first: Number.isFinite(first) ? first : null};
 }
 
 // the closest move under the bar, for the "nothing worth it" message; call after bestSwaps
@@ -861,6 +939,7 @@ function seasonState(){
   const D = SEA.d;
   if (!D || !SEA.sch) return null;
   const Wm = weekModel(D), myR = rosterOfUser(D, MY_USER_ID);
+  marketWm = Wm;
   if (!myR) return {D, Wm, myR: null};
   const me = teamWeek(D, Wm, myR);
   const oppId = me.mp ? (D.matchups.find(m => m.matchup_id === me.mp.matchup_id && m.roster_id !== myR.roster_id) || {}).roster_id : null;
@@ -906,8 +985,8 @@ function toggleLock(id, date){
 // Taking a wait or a miss back. unwait remembers when: ntfy replays the last 12 hours on every connect, and without it
 // the old missed|<key> would bring the wait back on the next reload (gotLock).
 function dropWait(key){
-  if (!S.ack?.[key] && !S.lockMiss?.[key]) return;
-  delete S.ack?.[key]; delete S.lockMiss?.[key];
+  if (!S.ack?.[key] && !S.lockMiss?.[key] && !S.lockWait?.[key]) return;
+  delete S.ack?.[key]; delete S.lockMiss?.[key]; delete S.lockWait?.[key];
   (S.unwait = S.unwait || {})[key] = Date.now();
   S.lockOut = (S.lockOut || []).filter(k => k !== `missed|${key}`);
 }
@@ -921,7 +1000,8 @@ function skipLock(key, wait){
   ackOf()[key] = Date.now();
   const skip = `missed|${key}`, name = pOf(ev.id).n;
   S.lockMiss = S.lockMiss || {};
-  if (wait) delete S.lockMiss[key]; else S.lockMiss[key] = Date.now();    // a miss, kept apart from a wait (30.11.2026)
+  S.lockWait = S.lockWait || {};     // apart from S.ack: "ניקוי הכל" in the bell is not a decision to wait (23.12.2026)
+  if (wait) { delete S.lockMiss[key]; S.lockWait[key] = Date.now(); } else { delete S.lockWait[key]; S.lockMiss[key] = Date.now(); }    // a miss, kept apart from a wait (30.11.2026)
   S.lockOut = (S.lockOut || []).filter(k => k !== skip); S.lockOut.push(skip); save();
   if (!wait) toast(`${name}: סומן שפוספס. התזכורות על המשחק הזה נעצרו`);
   if (wait) toast(`${name}: לא נועלים. אחרי המשחק הבא שלו הרף נבדק שוב${lockTopic() ? "" : ". כדי שגם הטלפון יפסיק להזכיר, מחברים את ערוץ ההתראות בהגדרות"}`);
@@ -1003,8 +1083,8 @@ function gotLock(key, at){
   // "מחכה" or "פספסתי" on the phone: the lock alert of that game closes here too
   if (key.startsWith("missed|")) {
     const lk = key.slice(7);
-    if (!parseLockEvent(lk) || ackOf()[lk] || (S.unwait?.[lk] || 0) >= (at || Date.now())) return;
-    ackOf()[lk] = at || Date.now(); save();
+    if (!parseLockEvent(lk) || S.lockWait?.[lk] || S.lockMiss?.[lk] || (S.unwait?.[lk] || 0) >= (at || Date.now())) return;
+    ackOf()[lk] = at || Date.now(); (S.lockWait = S.lockWait || {})[lk] = at || Date.now(); save();
     clearTimeout(LSYNC.rr);
     LSYNC.rr = setTimeout(() => { refreshAlerts(); rerenderSeason(); }, 200);
     return;
@@ -1067,12 +1147,18 @@ function paintLockSync(){ const b = $("lockSync"); if (b) b.outerHTML = lockSync
 // ---------- alerts: what needs doing, with a deadline ----------
 const ALR = {list: [], tonight: null};
 const ackOf = () => S.ack || (S.ack = {});
-function ackAlert(id){ ackOf()[id] = Date.now(); save(); refreshAlerts(); rerenderSeason(); }
+// "החלפתי", here or in the bell: the new lineup counts at once (swapOn)
+function ackAlert(id){
+  const P = id.startsWith("swap|") && !S.swapNo?.[id] ? seasonState()?.plan : null;
+  if (P?.ins.length) S.swapMark = {w: SEA.d.week, at: Date.now(), id, line: P.line, ins: P.ins.map(y => y.id), outs: P.outs.map(y => y.id)};
+  if (S.cleared) delete S.cleared[id];
+  ackOf()[id] = Date.now(); save(); refreshAlerts(); rerenderSeason();
+}
 // "ניקוי הכל" in the alerts popover (Nati, 24.10.2026): every open alert to "handled" at once, with one undo
 let lastCleared = null;
-function clearAllAlerts(){ const t = Date.now(); lastCleared = openAlerts().map(a => a.id); lastCleared.forEach(id => { ackOf()[id] = t; }); save(); refreshAlerts(); rerenderSeason(); }
-function undoClearAll(){ (lastCleared || []).forEach(id => delete ackOf()[id]); lastCleared = null; save(); refreshAlerts(); rerenderSeason(); }
-function unackAlert(id){ delete ackOf()[id]; save(); refreshAlerts(); rerenderSeason(); }
+function clearAllAlerts(){ const t = Date.now(); lastCleared = openAlerts().map(a => a.id); S.cleared = S.cleared || {}; lastCleared.forEach(id => { ackOf()[id] = S.cleared[id] = t; }); save(); refreshAlerts(); rerenderSeason(); }
+function undoClearAll(){ (lastCleared || []).forEach(id => { delete ackOf()[id]; if (S.cleared) delete S.cleared[id]; }); lastCleared = null; save(); refreshAlerts(); rerenderSeason(); }
+function unackAlert(id){ if (id.startsWith("lock|")) dropWait(id); if (S.swapMark?.id === id) S.swapMark = null; if (S.cleared) delete S.cleared[id]; if (S.swapNo) delete S.swapNo[id]; delete ackOf()[id]; save(); refreshAlerts(); rerenderSeason(); }
 // the next game of a player's team as a deadline: Israel time when ESPN has it, the US date otherwise
 function dueOf(team, date){
   const g = tipOf(team, date);
@@ -1091,7 +1177,7 @@ function computeAlerts(X){
       body: "המודל עדיין בניקוד הקודם, אז הערכים, הספים והנקודות לא תואמים ל-Sleeper. מריצים את <b>refresh_data.bat</b> ומרעננים את הדף.", act: [{t: "ראיתי", ack: true}]});
   }
   // locks: starters only. A game played on the bench never counts and can't be locked (as daily_alert.py, 24.10.2026)
-  me.st.filter(x => x && x.act === "lock" && !x.unconf).sort((a, b) => b.lastFp - a.lastFp).forEach(x => {
+  me.st.filter(x => x && x.act === "lock" && !x.unconf && !x.g.some(g => g.live)).sort((a, b) => b.lastFp - a.lastFp).forEach(x => {
     const last = x.played[x.played.length - 1], k = x.left.length;
     out.push({id: `lock|${w}|${x.id}|${last.date}`, pri: 1, kind: "lock", ic: "lock", pid: x.id, title: `לנעול את ${n(x)}`,
       body: (isOut(x.inj) ? `${f1(x.lastFp)} ${vs(last)}, והוא ${esc(injTxt(x.inj))}. נועלים לפני שהמשחק הבא מתחיל.`
@@ -1125,8 +1211,11 @@ function computeAlerts(X){
     const why = x => !plan.tonight.has(x.id) ? (x.left.length ? `לא משחק ${day}` : `סיים את השבוע עם ${f1(x.pts)}`) : isOut(x.inj) ? "בחוץ" : `צפי ${f1(x.exp)}`;
     const ids = a => a.map(x => x.id).sort().join(",");
     // marked "החלפתי" but Sleeper, read 10 minutes later, still shows the old lineup: a new alert
-    const sid = `swap|${w}|${plan.slate}|${ids(plan.ins)}>${ids(plan.outs)}`, mk = ackOf()[sid], again = mk && !S.swapNo?.[sid] && SEA.at - mk > SWAP_MS;
-    out.push({id: again ? sid + "|again" : sid, pri: 1, kind: "lineup", ic: "swap", title: `${again ? "ההחלפה עוד לא מופיעה ב-Sleeper: " : ""}שינוי בהרכב ${plan.slate === Wm.today ? "להיום" : `ל-${dLbl(plan.slate)}`}`,
+    const sid = `swap|${w}|${plan.slate}|${ids(plan.ins)}>${ids(plan.outs)}`, ack = ackOf();
+    let aid = sid;
+    while (ack[aid] && !S.swapNo?.[aid] && !S.cleared?.[aid] && SEA.at - ack[aid] > SWAP_MS) aid = `${sid}|again|${ack[aid]}`;
+    const again = aid !== sid;
+    out.push({id: aid, pri: 1, kind: "lineup", ic: "swap", title: `${again ? "ההחלפה עוד לא מופיעה ב-Sleeper: " : ""}שינוי בהרכב ${plan.slate === Wm.today ? "להיום" : `ל-${dLbl(plan.slate)}`}`,
       body: `להכניס ${plan.ins.map(x => `<b>${n(x)}</b> (צפי ${f1(plan.worth(x))})`).join(", ")} במקום ${plan.outs.length ? plan.outs.map(x => `${n(x)} (${why(x)})`).join(", ") : "המשבצת הריקה"}. משחק מהספסל לא נספר ואי אפשר לנעול אותו.`,
       due: {t: plan.at, txt: ilTime(plan.at), live: false}, dueLbl: "לפני שהמשחק הראשון מהם מתחיל", act: [{t: "החלפתי", ack: true}]});
   }
@@ -1178,6 +1267,7 @@ function tonightInfo(X){
 function refreshAlerts(quiet){
   const X = seasonState();
   if (!X || !X.myR) return;
+  noteLineup(X);
   ALR.list = computeAlerts(X);
   ALR.score = X.op ? {me: X.me.cur, op: X.op.cur} : null;
   ALR.tonight = tonightInfo(X);
@@ -1188,7 +1278,7 @@ function refreshAlerts(quiet){
 const openAlerts = () => ALR.list.filter(a => !ackOf()[a.id]);
 function pruneAcks(){
   const old = Date.now() - 21 * DAY;
-  [S.ack, S.notified, S.lockAcks, S.lockMiss, S.unwait, S.swapNo].forEach(o => o && Object.keys(o).forEach(k => { if (o[k] < old) delete o[k]; }));
+  [S.ack, S.notified, S.lockAcks, S.lockMiss, S.lockWait, S.unwait, S.swapNo, S.cleared].forEach(o => o && Object.keys(o).forEach(k => { if (o[k] < old) delete o[k]; }));
 }
 // a system notification for alerts you haven't been told about, only while the page is in the background
 let firstAlerts = true;

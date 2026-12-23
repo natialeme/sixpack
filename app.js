@@ -583,12 +583,12 @@ function renderFA(){
     const top = ST.list.slice(0, F.stMore ? 25 : 8);
     const tipTxt = r => r.tip ? ilTime(r.tip, false) : "";
     const who = r => `<div class="pl">${hsI(r.c.p.id, 40)}<div><b>${nameLink(r.c.p)}</b>${r.c.inj ? ` <span class="chip amb" style="line-height:18px">${esc(injTxt(r.c.inj))}</span>` : ""}${faWhy(r.c).slice(0, 2).map(t => ` <span class="chip" style="line-height:18px">${esc(t)}</span>`).join("")}<small>${esc(r.c.team)} מול ${esc(r.opp)}${tipTxt(r) ? ` · ${tipTxt(r)}` : ""} · ${(r.c.p.pos || []).join("/")}</small></div></div>`;
-    const into = r => `<b>${esc(r.slot.slot)}</b><small>${r.slot.x ? `במקום ${esc(surname(r.slot.x.p.n))}` : "משבצת ריקה"}</small>`;
+    const into = r => `<b>${esc(r.slot.slot)}</b><small>${r.slot.x ? `במקום ${esc(surname(r.slot.x.p.n))}` : "משבצת ריקה"}${r.slot.bench ? ` · חלופה בספסל ${esc(surname(r.slot.bench.p.n))}` : ""}</small>`;
     const gainTxt = g => g >= 0.05 ? `<span class="gpv">+${f1(g)}</span>` : `<span class="gpv lo">${g < -0.05 ? "−" + f1(-g) : "0"}</span>`;
     const minOf = r => r.c.actualMin && r.c.actualMin.average != null ? Math.round(r.c.actualMin.average) : "·";
     const rowS = r => `<tr><td style="text-align:right">${who(r)}</td><td class="sin">${into(r)}</td><td class="num">${f1(r.slot.bar)}</td><td class="num b">${pc(r.pBeat)}</td><td class="num">${pc(r.p20)}</td><td class="num">${pc(r.p25)}</td><td class="num pj">${f1(r.mu)}</td><td class="num">${minOf(r)}</td><td class="num">${gainTxt(r.gain)}</td></tr>`;
-    const prowS = r => `<div class="pfr"><span class="pa">${hsI(r.c.p.id, 40)}${tlI(r.c.team)}</span><div class="tx"><b>${nameLink(r.c.p)}</b><small>${esc(r.slot.slot)} · רף <span class="n">${f1(r.slot.bar)}</span> · <span class="n">${pc(r.pBeat)}</span> לעבור · 25+ <span class="n">${pc(r.p25)}</span></small></div><div class="val"><span class="n">${r.gain >= 0.05 ? "+" + f1(r.gain) : "0"}</span><small class="lo">רווח צפוי</small></div></div>`;
-    const dropTxt = !ST.drop ? `יש מקום פנוי בסגל, אין צורך לשחרר.` : `כדי להרים צריך לפנות מקום: <b>${esc(ST.drop.x.p.n)}</b> (ספסל · ערך ${f1(ST.drop.v)}${ST.drop.done ? " · נגמרו לו המשחקים השבוע" : ""}), החלש בספסל. אף פעם לא מי שנעול.`;
+    const prowS = r => `<div class="pfr"><span class="pa">${hsI(r.c.p.id, 40)}${tlI(r.c.team)}</span><div class="tx"><b>${nameLink(r.c.p)}</b><small>${esc(r.slot.slot)} · רף <span class="n">${f1(r.slot.bar)}</span> · <span class="n">${pc(r.pBeat)}</span> לעבור · 25+ <span class="n">${pc(r.p25)}</span>${r.slot.bench ? ` · חלופה ${esc(surname(r.slot.bench.p.n))}` : ""}</small></div><div class="val"><span class="n">${gapTxt(r.gain)}</span><small class="lo">רווח צפוי</small></div></div>`;
+    const dropTxt = !ST.drop ? ST.needsDrop ? "הסגל מלא ואין כרגע שחקן ספסל מתאים לשחרור." : "יש מקום פנוי בסגל." : `כדי להרים צריך לפנות מקום: <b>${esc(ST.drop.x.p.n)}</b> (ספסל · ערך ${f1(ST.drop.v)}${ST.drop.done ? " · נגמרו לו המשחקים השבוע" : ""})${ST.dropChoices[1] ? ` · חלופה ${esc(ST.dropChoices[1].x.p.n)} (${f1(ST.dropChoices[1].v)})` : ""}`;
     // the stream is one night, the drop is for good: say so when the one going out is worth more over the season
     const costly = ST.drop && top.length && ST.drop.v > top[0].c.val + 2;
     const warn = costly ? `<div class="ltmi"><span>${xi("alert", 15)} <b>${esc(ST.drop.x.p.n)}</b> שווה לאורך העונה <span class="n">${f1(ST.drop.v)}</span>, הסטרים הכי טוב <span class="n">${f1(top[0].c.val)}</span>. לשחרר אותו בשביל לילה אחד עולה יותר ממה שזה מוסיף, אלא אם הרווח הצפוי גדול.</span></div>` : "";
@@ -599,10 +599,10 @@ function renderFA(){
         ${ST.list.length > top.length ? `<div style="text-align:center;margin-top:10px"><button class="btn" onclick="SEA.fa.stMore=true;renderFA()">עוד ${ST.list.length - top.length} שחקנים</button></div>` : ""}`;
     // folds to its header and one line (Nati, 05.12.2026); the choice is saved
     const fold = !!S.stFold, best = ST.list[0];
-    const sum = fold ? `${ST.open.length} משבצות פתוחות${best ? ` · הכי טוב: ${esc(best.c.p.n)} ${best.gain >= 0.05 ? "+" + f1(best.gain) : "0"}` : ""}` : `${ST.first ? `המשחק הראשון ב-${ilTime(ST.first, false)} · ` : ""}להרים לפני שהמשחק שלו מתחיל`;
+    const sum = fold ? `${ST.open.length} משבצות פתוחות${best && best.gain>0 ? ` · הכי טוב: ${esc(best.c.p.n)} ${gapTxt(best.gain)}` : " · אין סטרים עדיף"}` : `${ST.first ? `המשחק הראשון ב-${ilTime(ST.first, false)} · ` : ""}${best && best.gain<=0 ? "חלופת הסגל טובה יותר" : "להרים לפני שהמשחק שלו מתחיל"}`;
     main.push(`<section class="blk sfold${fold ? " folded" : ""}" data-pt="stream" aria-label="סטרים ${esc(day)}"><div class="bh"><h2>סטרים ${esc(day)}</h2><span class="meta">${sum}</span><span class="sp"></span><button type="button" class="ltog" onclick="S.stFold=!S.stFold;save();renderFA()" aria-expanded="${!fold}">${fold ? "לפתוח" : "לקפל"} ${xi("chev", 14)}</button></div>
       ${fold ? "" : `${strip}${warn}${body}
-      <p class="note">${dropTxt} רווח צפוי: כמה המשחק שלו הלילה מוסיף בממוצע מעל הרף של המשבצת, אחרי שמורידים את מה שהשחקן שיושב שם מפסיד. הסיכויים כוללים את הסיכוי שלא ישחק. נועלים אותו רק אם עבר את הרף.</p>`}</section>`);
+      <p class="note">${dropTxt} רווח צפוי כולל את חלופת הספסל הטובה ביותר והמשחק שהפותח מפסיד. הסיכויים כוללים את הסיכוי שלא ישחק. נועלים את הסטרים אם עבר את הרף.</p>`}</section>`);
   }
 
   // ---- the best swap: one hero, the other swaps behind its numbers ----
@@ -693,17 +693,18 @@ function renderFA(){
       <tbody>${shown.map(row).join("") || `<tr><td colspan="12" class="dim" style="height:44px;text-align:center">אין שחקנים שמתאימים לסינון</td></tr>`}</tbody></table></div>`
       : `<div class="lcards dk-only">${shown.map(cardV).join("") || `<p class="mut">אין שחקנים שמתאימים לסינון</p>`}</div>`}
     ${total > shown.length ? `<div style="text-align:center;margin-top:10px"><button class="btn" onclick="SEA.fa.more=true;renderFA()">עוד ${total - shown.length} שחקנים</button></div>` : ""}
-    <p class="note">ערך מחושב לשלוש הזדמנויות נעילה לפי הניקוד מהופעות העונה. בהמלצת החלפה משווים את מספר המשחקים שנותרו ואת הממוצעים בפועל של שני השחקנים. פער = מול השחקן הכי חלש אצלך. דקות בפועל: ממוצע עד שלושת המשחקים האחרונים, ללא משחקי היום; בסוגריים ההפרש מתחזית קדם העונה. ↑ = עלייה של 5 דקות ומעלה אחרי 3 משחקים. * = נתוני עבר חסרים. הסימון אינו משנה את הדירוג.</p></section>`);
+    <p class="note">ערך מחושב לשלוש הזדמנויות נעילה לפי תחזית הניקוד והסיכוי לשחק. בהמלצת החלפה נבדקים המשחקים הזמינים, העמדות, הספסל ועלות שחרור שחקן. פער = מול השחקן בעל הערך הנמוך אצלך. דקות בפועל: ממוצע עד שלושת המשחקים האחרונים. ↑ = עלייה של 5 דקות ומעלה אחרי 3 משחקים. * = נתוני עבר חסרים.</p></section>`);
   html.push(`<div class="lstack" data-pt="stream swap free">${main.join("")}</div>`);
 
   // ---- my roster, weakest first, and what Sleeper adds: stay beside the table while it scrolls ----
   // the injury blocks (back from injury, openings) moved to "שחקנים ופציעות" (25.11.2026)
-  const weak = fa.mineAll.filter(x => !x.p.stub).map(x => Object.assign(x, {form_fc: formOf(x.p).fc})).sort((a, b) => a.form_fc - b.form_fc).slice(0, 6);
+  const weak = fa.mineAll.filter(x => !x.p.stub).sort((a,b)=>adjL(a.p)-adjL(b.p)).slice(0,6);
+  const streamIds=new Set(streamDropChoices(X.me).map(r=>r.x.id));
   const bestFree = fa.list.filter(x => !isOut(x.inj) && x.form.ok).reduce((a, x) => (!a || x.val > a.val ? x : a), null);
   const vals = [...weak.map(x => adjL(x.p)), bestFree ? bestFree.val : 0], lo = Math.min(...vals) * 0.8, hi = Math.max(...vals) * 1.05, pos = v => (v - lo) / (hi - lo || 1) * 100;
   const tr = (X.D.trend || []).filter(t => !fa.rostered.has(t.player_id)).slice(0, 5), mxt = Math.max(1, ...tr.map(t => t.count));
   html.push(`<aside class="lside s3"><div class="lsst"><section class="blk" data-pt="mine" aria-label="הסגל שלי"><div class="bh"><h2>הסגל שלי</h2><span class="meta">מהחלש לחזק</span></div>
-    <div class="lls">${weak.map(x => { const v = adjL(x.p); return `<div class="lli lwk">${hsI(x.id, 40)}<div><b>${esc(surname(x.p.n))}</b><span class="ltr"><i style="width:${pos(v).toFixed(1)}%;${bestFree && v >= bestFree.val ? "background:var(--tx3)" : ""}"></i>${bestFree ? `<u style="right:${pos(bestFree.val).toFixed(1)}%"></u>` : ""}</span></div><span class="n">${f1(v)}</span></div>`; }).join("")}</div>
+    <div class="lls">${weak.map(x => { const v = adjL(x.p); return `<div class="lli lwk">${hsI(x.id, 40)}<div><b>${esc(surname(x.p.n))}${streamIds.has(x.id) ? ` <span class="chip">מועמד לסטרים</span>` : ""}</b><span class="ltr"><i style="width:${pos(v).toFixed(1)}%;${bestFree && v >= bestFree.val ? "background:var(--tx3)" : ""}"></i>${bestFree ? `<u style="right:${pos(bestFree.val).toFixed(1)}%"></u>` : ""}</span></div><span class="n">${f1(v)}</span></div>`; }).join("")}</div>
     ${bestFree ? `<div class="note">הקו הסגול: <span class="n" style="font-weight:700">${f1(bestFree.val)}</span>, ${esc(bestFree.p.n)}, הכי טוב שפנוי. מי שהפס שלו לא מגיע לקו שווה בדיקה.</div>` : ""}</section>
     <section class="blk ltrend" data-pt="swap" aria-label="מה מוסיפים ב-Sleeper"><div class="bh"><h2>מה מוסיפים ב-Sleeper</h2><span class="meta">24 שעות · רק פנויים</span></div>
       <div class="lls">${tr.map(t => { const p = pOf(t.player_id); return `<div class="lli" style="min-height:56px">${hsI(t.player_id, 40)}<div><b>${p.stub ? esc(p.n) : nameLink(p)}</b><small>${esc(teamOf(t.player_id))}</small><span class="ltrb"><i style="width:${(t.count / mxt * 100).toFixed(0)}%"></i></span></div><span class="n">${t.count.toLocaleString("en-US")}</span></div>`; }).join("") || `<p class="mut">אין נתונים מ-Sleeper כרגע.</p>`}</div></section></div></aside>`);
@@ -1132,17 +1133,16 @@ function wAct(kind, id){
   const a = wSnap(), alert = ALR.list.find(y => y.id === id);
   let t = "", undo = null;
   if (kind === "lock") { if (!x || x.locked) return; const fp = x.lastFp; toggleLock(id, x.lastDate); t = `${nm} נעול על ${f1(fp)}`; undo = ["unlock", id]; }
-  else if (kind === "unlock") { if (!x || !x.locked) return; toggleLock(id); t = `הנעילה של ${nm} בוטלה`; }
+  else if (kind === "unlock") { if (!x || !(x.locked || x.unconf)) return; if (x.locked) toggleLock(id); else dropPress(id); t = `הנעילה של ${nm} בוטלה`; }
   else if (kind === "wait" || kind === "miss") { if (!x?.lastDate) return; skipLock(key, kind === "wait" ? 1 : 0); t = kind === "wait" ? `${nm}: מחכים למשחק הבא` : `${nm}: ${f1(x.lastFp)} סומן כפספוס`; undo = ["unwait", id]; }
   else if (kind === "unwait") { if (!x) return; unwaitLock(key); t = `${nm}: הבחירה בוטלה`; }
   else if (kind === "drop") { dropPress(id); t = `${nm}: הסימון ירד, הוא שוב פתוח`; }
   else if (kind === "done" || kind === "no") {
     const P = X.plan;
-    if (kind === "done" && id.startsWith("swap|") && P.ins.length) S.swapMark = {w, at: Date.now(), id, line: P.line, ins: P.ins.map(y => y.id), outs: P.outs.map(y => y.id)};
     if (kind === "no") (S.swapNo = S.swapNo || {})[id] = Date.now(); else if (S.swapNo) delete S.swapNo[id];
     ackAlert(id); t = kind === "no" ? "ההרכב נשאר כמו שהוא" : id.startsWith("swap|") ? `ההרכב עודכן: ${P.ins.map(y => surname(y.p.n)).join(", ")} בפנים` : `סומן כבוצע: ${alert ? strip(alert.title) : ""}`; undo = ["back", id];
   }
-  else if (kind === "back") { if (S.swapMark?.id === id) S.swapMark = null; if (S.swapNo) delete S.swapNo[id]; unackAlert(id); t = "המשימה חזרה לרשימה"; }
+  else if (kind === "back") { unackAlert(id); t = "המשימה חזרה לרשימה"; }
   WJ.last = {t, a, b: wSnap(), undo}; WJ.sel = null;
   renderWatch();
 }
@@ -1183,7 +1183,7 @@ function renderWatch(){
   const barOf = x => x.lastFp != null ? x.thr : x.thrNext;
   const dec = x => live(x) ? {k: "live", t: "משחק עכשיו"} : x.uncertain || x.pending ? {k: "chk", t: "לבדוק ב-Sleeper"}
     : x.act === "lock" ? {k: "lock", t: "לנעול"} : x.act === "wait" ? {k: "wait", t: "לחכות"}
-    : x.act === "out" ? {k: "out", t: "להוציא מההרכב"} : x.act === "ahead" ? {k: "ahead", t: "עוד לא שיחק"} : {k: "", t: ""};
+    : x.act === "out" ? {k: "out", t: "להוציא מההרכב"} : x.act === "ahead" ? {k: "ahead", t: x.benchFp != null ? "שיחק מהספסל, לא נספר" : "עוד לא שיחק"} : {k: "", t: ""};
   // the buttons of a row (23.12.2026): only where there is something to decide. Under the bar waiting is the default and needs
   // no press, so only "נעלתי" is offered; over it "נעלתי" or "מחכה"; once his next game is on, only "פספסתי" (30.11.2026).
   const say = (k, id, t, cls = "", ic = "", tip = "") => `<button type="button" class="btn ${cls}" onclick="wAct('${k}','${id}')"${tip ? ` title="${esc(tip)}"` : ""}>${ic ? xi(ic, 13) : ""}${t}</button>`;
@@ -1206,8 +1206,11 @@ function renderWatch(){
 
   // ---- 1. what to do now: one task at a time, by its deadline; every press brings the next one ----
   const wk = ALR.list.filter(a => a.pri === 1 && /^(lock|conf|empty|out|nog|fin|swap)\|/.test(a.id));
-  const tasks = wk.filter(a => !ackOf()[a.id] && !(a.due && a.due.live)).sort((a, b) => (a.due ? a.due.t : 9e15) - (b.due ? b.due.t : 9e15));
-  const marked = wk.filter(a => ackOf()[a.id] && !/^(lock|conf)\|/.test(a.id));
+  // cleared from the bell is not done: a lock is closed by a choice, the rest by their own button
+  const closed = a => { const x = /^(lock|conf)\|/.test(a.id) && st.find(y => y.id === a.pid); return x ? !!x.pass : !!ackOf()[a.id] && !S.cleared?.[a.id]; };
+  if (WJ.last?.undo?.[0] === "unlock" && !st.some(x => x.id === WJ.last.undo[1] && x.locked)) WJ.last = null;
+  const tasks = wk.filter(a => !closed(a) && !(a.due && a.due.live)).sort((a, b) => (a.due ? a.due.t : 9e15) - (b.due ? b.due.t : 9e15));
+  const marked = wk.filter(a => closed(a) && !/^(lock|conf)\|/.test(a.id));
   const cur = tasks.find(a => a.id === WJ.sel) || tasks[0] || null, h = cur && cur.pid ? st.find(x => x.id === cur.pid) : null;
   if (WJ.last) {
     const {t, a, b, undo} = WJ.last, dx = a && b ? b.exp - a.exp : 0, win = a && b && a.win != null && pctW(a.win) !== pctW(b.win);
@@ -1223,9 +1226,9 @@ function renderWatch(){
     let body;
     if (kind === "lock" && h) {
       const o = lockOutcomes(h, me, X.op), im = ifMiss(h), n = h.left.length;
-      const opt = (k, ic, t, v, l, rec) => `<button type="button" class="wopt ${k}${rec ? " rec" : ""}" onclick="wAct('${k}','${h.id}')"><span class="t">${ic ? xi(ic, 15) : ""}${t}${rec ? "<em>מומלץ</em>" : ""}</span><span class="n">${f1(v.x)}</span><small>${l}</small>${v.win != null ? `<small>סיכוי לנצח <b>${pctW(v.win)}</b></small>` : ""}</button>`;
+      const opt = (k, ic, t, v, l, rec) => `<button type="button" class="wopt ${k}${rec ? " rec" : ""}" onclick="wAct('${k}','${h.id}')"><span class="t">${ic ? xi(ic, 15) : ""}${t}${rec ? `<em>${rec}</em>` : ""}</span><span class="n">${f1(v.x)}</span><small>${l}</small>${v.win != null ? `<small>סיכוי לנצח <b>${pctW(v.win)}</b></small>` : ""}</button>`;
       body = `${face(h)}<div class="wht">${head}<b>לנעול את ${pName(h)}?</b><p>${f1(h.lastFp)} ביד, והסף הוא ${f1(h.thr)}. ${n === 1 ? "נשאר לו משחק אחד" : `נשארו לו ${n} משחקים`}, הקרוב ${vsTxt(h)}.${h.inj ? ` <span class="chip ${isOut(h.inj) ? "red" : "amb"}">${esc(injTxt(h.inj))}</span>` : ""}</p><small>נועלים ב-Sleeper ואז מסמנים כאן.${im && !im.flip && h.inj ? ` אם יחמיץ את הבא, הסף יורד ל-${f1(im.miss)}.` : ""}</small></div>
-        <div class="wopts">${opt("lock", "lock", "נעלתי", o.lock, "בטוח עד סוף השבוע", true)}${opt("wait", "", "מחכה", o.wait, h.k ? `צפי. ${Math.round(o.beat * 100)}% לעבור ${f1(h.lastFp)}` : "לא צפוי לשחק שוב השבוע", false)}</div>`;
+        <div class="wopts">${opt("lock", "lock", "נעלתי", o.lock, "בטוח עד סוף השבוע", o.lock.x - o.wait.x < 1 ? "כמעט שקול" : "מומלץ")}${opt("wait", "", "מחכה", o.wait, h.k ? `צפי. ${Math.round(o.beat * 100)}% לעבור ${f1(h.lastFp)}` : "לא צפוי לשחק שוב השבוע", false)}</div>`;
     } else if (kind === "conf" && h) {
       body = `${face(h)}<div class="wht">${head}<b>${pName(h)} עדיין פתוח ב-Sleeper</b><p>${cur.body}</p></div><div class="whd">${say("lock", h.id, "נעלתי עכשיו", "lk", "lock")}${say("drop", h.id, "לא נעלתי", "wt")}</div>`;
     } else if (kind === "swap") {
@@ -1303,7 +1306,7 @@ function renderInj(){
   const nOut = mine.filter(o => o.out).length;
   const mineCard = ({x, e, out, si, ir, d}) => {
     const lbl = x.inj ? injTxt(x.inj) : stOf(e)[0], ret = e && e.ret;
-    const miss = out ? (ret ? x.left.filter(g => g.date < ret).length : x.left.length) : null;
+    const miss = out ? (e?.gameOnly && e.freshStatus ? Math.min(1,x.left.length) : ret ? x.left.filter(g => g.date < ret).length : null) : null;
     const ss = seasonSum(x.id), tp = x.left.length ? tipOf(x.team, x.left[0].date) : null;
     const act = si >= 0 && !x.locked && out && x.lastFp == null && x.left.length ? ["now", `להוציא מההרכב: כרגע הוא שווה 0 במשבצת ${SLOTS[si]}`]
       : out && !ir && irFree && (d == null || d > 6) ? ["", `יש מקום פנוי ב-IR (${me.ir.length} מתוך ${irN})`]
@@ -1312,7 +1315,7 @@ function renderInj(){
     // one row a player: who and where | status and return | season average | this week | ESPN's word | what to do
     return `<article class="ijr ${out ? "out" : "q"}">
       <div class="ijh"><span class="pa">${hsI(x.id, 48)}${tlI(x.team)}</span><div class="tx"><b>${pName(x)}</b><small>${esc(x.team)} · ${(x.p.pos || []).join("/")} · ${si >= 0 ? `בהרכב (${SLOTS[si]})` : ir ? "ב-IR" : "בספסל"}${x.locked ? ` · נעול ${f1(x.pts || 0)}` : ""}</small></div></div>
-      <div class="ijst"><span class="chip ${out ? "red" : "amb"}">${esc(lbl)}</span><small>${ret ? `חוזר <span class="n">${ijDate(ret)}</span> · ${ijWhen(d)}` : "אין תאריך חזרה"}</small></div>
+      <div class="ijst"><span class="chip ${out ? "red" : "amb"}">${esc(lbl)}</span><small>${ret ? `חזרה משוערת <span class="n">${ijDate(ret)}</span> · ${ijWhen(d)}` : e?.reevaluation ? "ממתין לבדיקה חוזרת" : e?.gameOnly ? "דיווח לגבי המשחק הקרוב" : "אין תאריך חזרה עדכני"}</small>${e?.date ? `<small>דיווח ${esc(e.date.slice(0,10))}${e.rawReturn && !ret && !e.gameOnly ? ` · אומדן קודם ${esc(ijDate(e.rawReturn))}` : ""}</small>` : ""}</div>
       <div class="ijv"><small>ממוצע עונה</small><span class="n">${ss ? f1(ss.avg) : "·"}</span></div>
       <div class="ijv"><small>נשארו השבוע</small><span class="n">${x.left.length}<i>/${x.g.length}</i></span>${miss ? `<em>יחמיץ ${miss}</em>` : ""}</div>
       <p class="ijn" dir="ltr" lang="en">${e && e.short ? esc(e.short) : ""}</p>
@@ -1321,12 +1324,13 @@ function renderInj(){
   const html = [ptabsHtml("inj", {mine: mine.length})];
   html.push(`<section class="blk s12" data-pt="mine" aria-label="הפצועים שלך"><div class="bh"><h2>הפצועים שלך</h2><span class="meta">${mine.length ? `${nOut} בחוץ · ${mine.length - nOut} בספק · ` : ""}IR ${me.ir.length} מתוך ${irN}</span></div>
     ${mine.length ? `<div class="ijcs">${mine.map(mineCard).join("")}</div>` : `<p class="wok">${xi("check", 16)}אין פצועים בסגל שלך כרגע.</p>`}
-    <div class="note">סטטוס מ-Sleeper, תאריך חזרה ועדכון מ-ESPN${ESPN.injAt ? ` (עודכן ${agoTxt(new Date(ESPN.injAt).toISOString())})` : ""}.</div></section>`);
+    <div class="note">סטטוס מ-Sleeper ומ-ESPN${ESPN.injSuccessAt ? ` · דוח ESPN התקבל ${agoTxt(new Date(ESPN.injSuccessAt).toISOString())}` : ""}${ESPN.injErr ? " · ניסיון הרענון האחרון נכשל" : ""}. <a href="https://www.nba.com/players/injury-report" target="_blank" rel="noopener">דוח NBA הרשמי למשחק הקרוב</a></div></section>`);
 
   // ---- 2. free key players coming back: when to pick them up ----
-  const backs = fa.list.map(x => ({x, e: espnInjOf(x.p.id), pm: PMAP.get(x.p.id) || {}}))
-    .filter(o => o.x.inj && isOut(o.x.inj) && o.e && o.e.ret && ((o.pm.fpg || 0) >= 17 || (o.pm.min || 0) >= 28))
-    .map(o => Object.assign(o, {d: ijDays(o.e.ret)})).sort((a, b) => a.d - b.d);
+  const injuredFree = fa.list.map(x => ({x, e: espnInjOf(x.p.id), pm: PMAP.get(x.p.id) || {}}))
+    .filter(o => o.x.inj && isOut(o.x.inj) && ((o.pm.fpg || 0) >= 17 || (o.pm.min || 0) >= 28));
+  const backs = injuredFree.filter(o=>o.e?.ret).map(o=>({...o,d:ijDays(o.e.ret)})).sort((a,b)=>a.d-b.d);
+  const uncertainBacks=injuredFree.filter(o=>!o.e?.ret).sort((a,b)=>b.x.val-a.x.val);
   const pickOn = d => { const t = new Date(dObj(todayUS()).getTime() + (d - 3) * DAY); return `${t.getUTCDate()}.${t.getUTCMonth() + 1}`; };
   const LANES = [["now", "להרים עכשיו", "חוזרים תוך 3 ימים", o => o.d <= 3], ["soon", "להרים בימים הקרובים", "חוזרים בעוד 4 עד 10 ימים", o => o.d > 3 && o.d <= 10], ["later", "לעקוב", "חוזרים בעוד יותר מ-10 ימים", o => o.d > 10]];
   const backRow = o => `<div class="ijb">${star(o.x)}<span class="pa">${hsI(o.x.p.id, 44)}${tlI(o.x.team)}</span><div class="tx"><b>${nameLink(o.x.p)}</b><small>${esc(o.x.team)} · ${(o.x.p.pos || []).join("/")} · <span class="n">${f1(o.pm.fpg || 0)}</span> למשחק</small>${o.e.short ? `<p dir="ltr" lang="en" title="${esc(o.e.short)}">${esc(o.e.short)}</p>` : ""}</div>
@@ -1334,7 +1338,8 @@ function renderInj(){
   html.push(`<section class="blk s12" data-pt="back" aria-label="חוזרים מפציעה"><div class="bh"><h2>חוזרים מפציעה</h2><span class="meta">שחקני מפתח פנויים שבחוץ עכשיו · להרים 3 ימים לפני החזרה, כי waivers לוקח יומיים</span></div>
     <div class="ijl" style="--n:${Math.max(1, LANES.filter(L => backs.some(L[3])).length)}">${LANES.filter(L => backs.some(L[3])).map(([k, t, s, f]) => { const rows = backs.filter(f); return `<div class="ijlane ${k}"><div class="ijlh"><b>${t}</b><span class="n">${rows.length}</span><small>${s}</small></div>${rows.slice(0, 6).map(backRow).join("") || ""}${rows.length > 6 ? `<p class="ijnone">ועוד ${rows.length - 6}</p>` : ""}</div>`; }).join("")}</div>
     ${backs.length ? "" : `<p class="wok dim">אין כרגע שחקן מפתח פנוי שבחוץ עם תאריך חזרה.</p>`}${backs.length && !backs.some(LANES[0][3]) ? `<p class="ijnone">אין כרגע מי שחוזר בשלושת הימים הקרובים.</p>` : ""}
-    <div class="note">שחקן מפתח: 17 נקודות למשחק ומעלה או 28 דקות ומעלה בתחזית קדם העונה. תאריך החזרה של ESPN משוער.</div></section>`);
+    ${uncertainBacks.length ? `<div class="ijcs"><h3>למעקב · מועד חזרה לא ידוע</h3>${uncertainBacks.slice(0,6).map(o=>`<div class="ijb">${star(o.x)}<span class="pa">${hsI(o.x.p.id,44)}${tlI(o.x.team)}</span><div class="tx"><b>${nameLink(o.x.p)}</b><small>${o.e?.reevaluation ? "ממתין לבדיקה חוזרת" : "אין תאריך עדכני"}${o.e?.date ? ` · דיווח ${esc(o.e.date.slice(0,10))}` : ""}</small></div></div>`).join("")}</div>` : ""}
+    <div class="note">שחקן מפתח: 17 נקודות למשחק ומעלה או 28 דקות ומעלה בתחזית קדם העונה. אומדן ESPN ישן או בדיקה חוזרת מוצגים כצורך במעקב.</div></section>`);
 
   // ---- 3. openings: a 26+ minute player out, and the free teammates at his position ----
   const opps = [];
@@ -1354,7 +1359,7 @@ function renderInj(){
 
   // ---- 4. the other rosters' injured: this week's opponent first ----
   const lg = [];
-  Object.entries(ESPN.inj || {}).forEach(([n, e]) => { const id = idByName(n), u = id && own.get(id); if (u && u !== MY_USER_ID) lg.push({id, e, u}); });
+  Object.keys(ESPN.inj || {}).forEach(n => { const id=idByName(n), u=id && own.get(id), e=id && espnInjOf(id); if(e && u && u!==MY_USER_ID) lg.push({id,e,u}); });
   lg.sort((a, b) => ((b.u === oppU) - (a.u === oppU)) || ((stOf(b.e)[1] === "out") - (stOf(a.e)[1] === "out")) || (new Date(b.e.date) - new Date(a.e.date)));
   const nOpp = lg.filter(o => o.u === oppU).length;
   // a member's chip filters the list to his roster (Nati, 25.11.2026); the opponent's chip comes first

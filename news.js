@@ -99,8 +99,8 @@ function renderNews(){
 
   // ---- injury report: league players only, mine first ----
   const injRows = [];
-  Object.entries(ESPN.inj || {}).forEach(([n, e]) => {
-    const id = idByName(n) || null; if (!id || !own.has(id)) return;
+  Object.keys(ESPN.inj || {}).forEach(n => {
+    const id = idByName(n) || null, e=id && espnInjOf(id); if (!e || !own.has(id)) return;
     const t = ownTag(X, own, id); injRows.push({id, e, t});
   });
   const ord = {me: 0, opp: 1, lg: 2};

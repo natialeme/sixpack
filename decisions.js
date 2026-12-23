@@ -66,16 +66,18 @@ const SixDecisions = (() => {
     for (const c of candidates) {
       let best = null;
       for (const d of pool) {
-        if (d.keep || d.protect || (c.actual != null && d.actual != null && c.actual <= d.actual)) continue;
+        if (d.keep || d.protect) continue;
         const roster = pool.filter(r=>r!==d).concat(c);
         const after = [0,1].map(i=>starters(roster,slots,i));
         const gains = after.map((v,i)=>v.total-base[i].total), total = gains[0]+gains[1];
-        if (total < 1 || best && total <= best.total) continue;
-        best = {add:c.id,drop:d.id,gains,total,baseline:base.map(x=>x.ids),after:after.map(x=>x.ids),retainedBefore:base[0].retained,retainedAfter:after[0].retained};
+        // Account for one additional typical week of lost roster quality after the two-week comparison.
+        const dropCost = Math.max(0,(d.long ?? 0)-(c.long ?? 0)), net=total-dropCost;
+        if (net < 1 || best && net <= best.net) continue;
+        best = {add:c.id,drop:d.id,gains,total,dropCost,net,baseline:base.map(x=>x.ids),after:after.map(x=>x.ids),retainedBefore:base[0].retained,retainedAfter:after[0].retained};
       }
       if (best) pairs.push(best);
     }
-    return pairs.sort((a,b)=>b.total-a.total || b.gains[0]-a.gains[0]);
+    return pairs.sort((a,b)=>b.net-a.net || b.gains[0]-a.gains[0]);
   }
   return {role,swaps,starters};
 })();
@@ -84,6 +86,7 @@ if (typeof module !== 'undefined' && module.exports) {
   if (require.main === module) {
     const input = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
     const roles = Object.fromEntries(input.signals.map(s=>[s.id,SixDecisions.role(s.minutes,s.prior,s.next)]));
-    process.stdout.write(JSON.stringify({roles,swaps:SixDecisions.swaps(input.pool,input.candidates,input.slots)}));
+    const candidates=input.candidates.filter(c=>c.qualified!==false || roles[c.id] && (roles[c.id].confirmed || roles[c.id].games>=2));
+    process.stdout.write(JSON.stringify({roles,swaps:SixDecisions.swaps(input.pool,candidates,input.slots)}));
   }
 }
