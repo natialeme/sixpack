@@ -475,8 +475,9 @@ const injOf = id => {
   const x=SEA.pl && SEA.pl[id], sleeper=x?.injury_status ? {s:x.injury_status,part:x.injury_body_part || "",note:x.injury_notes || "",at:x.news_updated || 0,source:"Sleeper"} : null;
   const e=espnInjOf(id);
   const extra=e?.freshStatus && /^(out|doubtful|suspension|questionable|day-to-day|gtd)$/i.test(e.status);
-  // a report about one game says nothing once a game of his team that started after it is over
-  if(extra && e.gameOnly && SEA.sch?.games.some(g => g.status==="complete" && [g.home.team,g.away.team].includes(e.team) && tipAt(e.team,g.date) > Date.parse(e.date))) return sleeper;
+  // a report about one game says nothing once a game of his team that started after it is over, unless it also gives a
+  // return after today or a re-evaluation: he is still out then (24.12.2026)
+  if(extra && e.gameOnly && !e.reevaluation && !(e.rawReturn > todayUS()) && SEA.sch?.games.some(g => g.status==="complete" && [g.home.team,g.away.team].includes(e.team) && tipAt(e.team,g.date) > Date.parse(e.date))) return sleeper;
   if(extra && (!sleeper || !isOut(sleeper) && /^(out|doubtful|suspension)$/i.test(e.status))) return {s:e.status,part:e.type,note:e.short,at:Date.parse(e.date),source:"ESPN"};
   return sleeper;
 };
@@ -990,6 +991,13 @@ function dropWait(key){
   (S.unwait = S.unwait || {})[key] = Date.now();
   S.lockOut = (S.lockOut || []).filter(k => k !== `missed|${key}`);
 }
+// "ביטול" of a wait or a miss (24.12.2026): when it already went out, an unlock of that game takes it back on the phone and
+// on the other devices, so the lock alert opens again there too
+function takeBack(key){
+  const ev = parseLockEvent(key), had = S.lockWait?.[key] || S.lockMiss?.[key], queued = (S.lockOut || []).includes(`missed|${key}`);
+  dropWait(key);
+  if (ev && had && lockTopic() && (!queued || LSYNC.sending)) sendLock(`unlock|${ev.w}|${ev.id}|${ev.date}`, pOf(ev.id).n);
+}
 // a "נעלתי" that Sleeper doesn't show: take the mark back
 function dropPress(id){
   const w = SEA.d?.week, d = S.locks?.[w]?.[id]; if (typeof d !== "string") return;
@@ -1077,6 +1085,9 @@ function applyLockEvent(ev){
   events[ev.id] = {at: ev.at, key: ev.key}; acks[ev.key] = ev.at;
   S.locks = S.locks || {}; const wk = S.locks[ev.w] = S.locks[ev.w] || {};
   wk[ev.id] = ev.kind === "lock" ? ev.date : false;
+  // a lock or an unlock after a wait on the same game replaces it
+  const lk = `lock|${ev.w}|${ev.id}|${ev.date}`, wait = S.lockWait?.[lk] || S.lockMiss?.[lk];
+  if (wait && wait <= ev.at) { dropWait(lk); S.unwait[lk] = ev.at; }
   return true;
 }
 function gotLock(key, at){
@@ -1158,7 +1169,7 @@ function ackAlert(id){
 let lastCleared = null;
 function clearAllAlerts(){ const t = Date.now(); lastCleared = openAlerts().map(a => a.id); S.cleared = S.cleared || {}; lastCleared.forEach(id => { ackOf()[id] = S.cleared[id] = t; }); save(); refreshAlerts(); rerenderSeason(); }
 function undoClearAll(){ (lastCleared || []).forEach(id => { delete ackOf()[id]; if (S.cleared) delete S.cleared[id]; }); lastCleared = null; save(); refreshAlerts(); rerenderSeason(); }
-function unackAlert(id){ if (id.startsWith("lock|")) dropWait(id); if (S.swapMark?.id === id) S.swapMark = null; if (S.cleared) delete S.cleared[id]; if (S.swapNo) delete S.swapNo[id]; delete ackOf()[id]; save(); refreshAlerts(); rerenderSeason(); }
+function unackAlert(id){ if (id.startsWith("lock|")) takeBack(id); if (S.swapMark?.id === id) S.swapMark = null; if (S.cleared) delete S.cleared[id]; if (S.swapNo) delete S.swapNo[id]; delete ackOf()[id]; save(); refreshAlerts(); rerenderSeason(); }
 // the next game of a player's team as a deadline: Israel time when ESPN has it, the US date otherwise
 function dueOf(team, date){
   const g = tipOf(team, date);

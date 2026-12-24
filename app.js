@@ -1119,8 +1119,8 @@ async function cardLog(p, season){
   if (sumBox) sumBox.innerHTML = `${strip.replace("cd-sum", "cd-sum cd-sum3")}${review}${chart.replace("cd-chart", "cd-chart cd-mini")}`;
 }
 
-// takes "מחכה" or "פספסתי" back (here only: the phone already got its "missed" notice)
-function unwaitLock(key){ dropWait(key); save(); refreshAlerts(); rerenderSeason(); }
+// takes "מחכה" or "פספסתי" back, here and on the phone
+function unwaitLock(key){ takeBack(key); save(); refreshAlerts(); rerenderSeason(); }
 // ---------- a decision and what it did (23.12.2026, Nati: "it isn't clear that it was pressed, the model doesn't react") ----------
 // Every press on the locks screen goes through wAct: the week is measured before and after it, the line on top says what was
 // saved and what it changed, with one undo, and the next task takes its place.
