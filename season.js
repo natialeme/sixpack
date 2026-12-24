@@ -52,10 +52,10 @@ function playQ(id, team, Wm){
   return playRate(log.length, [...seen].reduce((a, w) => a + (T[w] || 0), 0));
 }
 // q: one chance for every game, or a list lined up with means (one per game still to come, 11.12.2026)
-function lockV(m, sd, n = 6, means = [], q = 1){
+function lockV(m, sd, n = 6, means = [], q = 1, sds = []){
   const qk = k => Array.isArray(q) ? (q.at(-k) ?? 1) : q;
   const V = [0, qk(1) * (means.at(-1) ?? m)];
-  for (let k = 2; k <= n; k++) { const c = V[k - 1], mu = means.at(-k) ?? m, z = (mu - c) / sd, p = qk(k); V.push((1 - p) * c + p * (mu * Phi(z) + sd * phi(z) + c * (1 - Phi(z)))); }
+  for (let k = 2; k <= n; k++) { const c = V[k - 1], mu = means.at(-k) ?? m, s = sds.at(-k) ?? sd, z = (mu - c) / s, p = qk(k); V.push((1 - p) * c + p * (mu * Phi(z) + s * phi(z) + c * (1 - Phi(z)))); }
   return V;
 }
 // per-game chance to play (11.12.2026): the second night of a back-to-back (regulars played 0.787 vs 0.836 in 2024), and
@@ -516,6 +516,17 @@ function weekModel(D){
 const PRESS_MS = 5 * 60e3;     // how long a press holds before Sleeper's real locks decide
 // "out for Wednesday's game": the games after it count, unless the same report gives a later return or a re-evaluation
 const gameOnlyLeft = (r, left) => r.reevaluation ? 0 : left.filter((g, i) => i > 0 && (!r.rawReturn || g.date >= r.rawReturn)).length;
+// A game in progress (24.12.2026): his points so far plus his usual average times the share of the game still to play, with a
+// spread that shrinks by the square root of that share. Tested on the games of 23.12.2026 (186 players of 18+ minutes, a
+// reading every 3 minutes): the mean error of the final score fell from 5.5 to 4.3 / 3.6 / 1.9 in quarters 2 / 3 / 4, and
+// from 5.8 to 5.4 in the first. LIVE_SD is the measured spread against the plain square root. One night only.
+const LIVE_SD = 1.15;
+function shareLeft(team, date){
+  const t = tipOf(team, date);
+  if (!t || t.state !== "in" || !(t.period >= 1)) return null;
+  const p = String(t.clock || "0").split(":").map(Number), c = p.length > 1 ? p[0] * 60 + p[1] : p[0] || 0;
+  return t.period > 4 ? 0.03 : Math.max(0, Math.min(1, ((4 - t.period) * 720 + c) / 2880));
+}
 function pState(id, Wm, mp, week){
   const p = pOf(id), team = teamOf(id), inj = injOf(id);
   const ms = Wm.st[id] || {};
@@ -530,7 +541,12 @@ function pState(id, Wm, mp, week){
     return projection && !ASOF ? (m + projection.fp) / 2 : m;
   });
   const qs = gameQ(playQ(id, team, Wm), team, left, inj);
-  const V = lockV(m, sd * LOCK_SD, left.length, means, qs);
+  // only once he has been on the floor: without minutes he may not play at all, and then the forecast before the game stays
+  const g0 = left[0], on = g0 && g0.live && g0.fp != null && ((Wm.sl[id] || {})[g0.date] || {}).sp > 0 ? shareLeft(team, g0.date) : null;
+  const sds = left.map(() => sd * LOCK_SD), liveNow = on == null ? null : {fp: g0.fp, share: on, exp: g0.fp + means[0] * on, sd: Math.max(0.5, LIVE_SD * sd * Math.sqrt(on))};
+  const V0 = lockV(m, sd * LOCK_SD, left.length, means, qs);      // the bar before tip-off: the decision he had is judged by it
+  if (liveNow) { means[0] = liveNow.exp; sds[0] = liveNow.sd; qs[0] = 1; }
+  const V = liveNow ? lockV(m, sd * LOCK_SD, left.length, means, qs, sds) : V0;
   const lastTeamGame = g.filter(x => x.done).at(-1);
   const lastFp = lastTeamGame?.fp ?? null;
   let pts = mp && mp.players_points && mp.players_points[id] != null ? mp.players_points[id] : null;
@@ -588,19 +604,19 @@ function pState(id, Wm, mp, week){
   // conf: Sleeper itself shows the lock. unconf: "נעלתי" was pressed on his latest game, and Sleeper, read since, shows him open
   const conf = !!LG && LG[id] != null;
   const unconf = !!stale && !conf && !pass && !!lastDate && S.locks?.[week]?.[id] === lastDate && left.length > 0 && !g.some(x => x.live);
-  const sdW = locked || !k ? 0 : sd * (lastFp != null ? 0.55 : 0.7);
+  const sdW = locked || !k ? 0 : liveNow && k === 1 ? liveNow.sd : sd * (lastFp != null ? 0.55 : 0.7);
   let act = null;                     // what to do with this player this week
   if (locked) act = "locked";
   else if (!g.length) act = "nogames";
   else if (out && lastFp == null) act = "out";
-  else if (lastFp != null && left.length && (!k || lastFp >= V[k])) act = "lock";
+  else if (lastFp != null && left.length && (!k || lastFp >= V0[k])) act = "lock";
   else if (lastFp != null && left.length) act = "wait";
   else if (!left.length) act = "final";
   else act = "ahead";
   const wkMin = mean((Wm.pj[id] || []).map(x => x.min));
   // thr: lock the latest game if it beats this (decision now). thrNext: the bar after his next game
-  const thr = lastFp != null && left.length ? V[k] : null, thrNext = left.length >= 2 ? V[left.length - 1] : null;
-  return {id, p, team, inj, g, played, left, k, m, sd, fpg, gp: games.length, minutes, V, lastFp, lastDate, pts, locked, lockedOn, pass, conf, unconf, qs, means, mark, pressed, uncertain, pending, exp, sdW, act, thr, thrNext,
+  const thr = lastFp != null && left.length ? V0[k] : null, thrNext = left.length >= 2 ? V[left.length - 1] : null;
+  return {id, p, team, inj, g, played, left, k, m, sd, liveNow, fpg, gp: games.length, minutes, V, lastFp, lastDate, pts, locked, lockedOn, pass, conf, unconf, qs, means, mark, pressed, uncertain, pending, exp, sdW, act, thr, thrNext,
     today: g.find(x => x.today && !x.done) || null, wkMin, nextGames: (Wm.pjN[id] || []).length};
 }
 
