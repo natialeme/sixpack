@@ -684,6 +684,9 @@ function renderFA(){
       <p class="note"${ST.open.length ? "" : " hidden"}>${dropTxt} רווח צפוי כולל את חלופת הספסל הטובה ביותר והמשחק שהפותח מפסיד. הסיכויים כוללים את הסיכוי שלא ישחק. נועלים את הסטרים אם עבר את הרף.</p>`}</section>`);
   }
 
+  // no game left tonight that a pick-up could still play: say so. Until 28.12.2026 the missing answer broke the whole screen
+  else main.push(`<section class="blk" data-pt="stream" data-dv="stream" aria-label="סטרים"><div class="bh"><h2>סטרים הלילה</h2></div><p class="mut">אין הלילה עוד משחק שאפשר להרים אליו שחקן. ההחלפות והשחקנים הפנויים מתעדכנים כרגיל.</p></section>`);
+
   // ---- the best swap: one hero, the other swaps behind its numbers ----
   if (sw.length) {
     const i = (F.swI || 0) % sw.length, s = sw[i], c = s.c, d = s.d;
@@ -786,7 +789,7 @@ function renderFA(){
   const bestFree = fa.list.filter(x => !isOut(x.inj) && x.form.ok).reduce((a, x) => (!a || x.val > a.val ? x : a), null);
   const vals = [...weak.map(x => adjL(x.p)), bestFree ? bestFree.val : 0], lo = Math.min(...vals) * 0.8, hi = Math.max(...vals) * 1.05, pos = v => (v - lo) / (hi - lo || 1) * 100;
   const tr = (X.D.trend || []).filter(t => !fa.rostered.has(t.player_id)).slice(0, 5), mxt = Math.max(1, ...tr.map(t => t.count));
-  DV1.fa = !ST.open.length && sw.length ? "swap" : null;
+  DV1.fa = !(ST && ST.open.length) && sw.length ? "swap" : null;
   html[1] = dvHtml("fa", {swap: sw.length || ""}, [], `<span>הכי חלש אצלך <b>${fa.worst ? esc(surname(fa.worst.p.n)) : "·"}</b></span><span>הכי טוב שפנוי <b>${bestFree ? esc(surname(bestFree.p.n)) : "·"}</b></span>`);
   html.push(`<aside class="lside s3" data-dv="stream swap"><div class="lsst"><section class="blk" data-pt="mine" data-dv="stream" aria-label="הסגל שלי"><div class="bh"><h2>הסגל שלי</h2><span class="meta">מהחלש לחזק</span></div>
     <div class="lls">${weak.map(x => { const v = adjL(x.p); return `<div class="lli lwk">${hsI(x.id, 40)}<div><b title="${streamIds.has(x.id) ? "מועמד לשחרור אם מרימים סטרים" : ""}">${esc(surname(x.p.n))}${streamIds.has(x.id) ? ` <i class="cnd">לשחרור</i>` : ""}</b><span class="ltr"><i style="width:${pos(v).toFixed(1)}%;${bestFree && v >= bestFree.val ? "background:var(--tx3)" : ""}"></i>${bestFree ? `<u style="right:${pos(bestFree.val).toFixed(1)}%"></u>` : ""}</span></div><span class="n">${f1(v)}</span></div>`; }).join("")}</div>
