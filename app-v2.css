@@ -317,3 +317,5 @@ body.app2 aside.rail nav.tabs button.sel .rbd:not(.hot){background:#ffffff26;col
   #card.cd2 .cd-strip .n{white-space:nowrap;font-size:19px}
   #card.cd2 .cd-strip div:last-child .n{font-size:16px}
 }
+/* no side column in this view: the list takes the whole width, so the table is not cut */
+@media (min-width:821px){.sx .lstack:has(~ .lside.dv-off){grid-column:1/-1}}

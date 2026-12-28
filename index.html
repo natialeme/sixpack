@@ -1475,8 +1475,8 @@ details.al-done .al{margin-top:8px}
 </style>
 <link rel="stylesheet" href="app.css?v=4cbf75f5">
 <link rel="stylesheet" href="app-light.css?v=1d82f5fe">
-<link rel="stylesheet" href="app-phone.css?v=aff85589">
-<link rel="stylesheet" href="app-v2.css?v=ec3563cf">
+<link rel="stylesheet" href="app-phone.css?v=18a6d357">
+<link rel="stylesheet" href="app-v2.css?v=b7489523">
 <script>try{var t=location.hash==="#dark"?"dark":localStorage.getItem("sp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 </head>
 <body class="app2">
@@ -1496,7 +1496,15 @@ details.al-done .al{margin-top:8px}
   <button class="icon-btn" id="bellBtn" type="button" aria-label="התראות" aria-haspopup="true" aria-expanded="false" hidden onclick="toggleAlertsPop()"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="bdg num" id="bellN" hidden></span><span class="rl">התראות</span></button>
   <button class="icon-btn" id="settingsBtn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg><span class="rl">הגדרות</span></button>
 <button class="icon-btn" id="themeBtn" type="button" onclick="(function(b){var d=document.documentElement,n=d.dataset.theme==='dark'?'light':'dark';d.dataset.theme=n;try{localStorage.setItem('sp-theme',n)}catch(e){}b.querySelector('span').textContent=n==='dark'?'מצב בהיר':'מצב כהה'})(this)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg><span>מצב כהה</span></button>
+  <button class="icon-btn" id="moreBtn" type="button" aria-haspopup="true" aria-expanded="false" onclick="navMore()"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span class="rl">עוד</span></button>
 </aside>
+<div id="moreDim" onclick="navMore(false)"></div>
+<div id="moreSheet" role="menu" aria-label="עוד">
+  <button type="button" role="menuitem" onclick="navMore(false);setTab('news')">חדשות ומשחקים</button>
+  <button type="button" role="menuitem" onclick="navMore(false);setTab('archive')">ארכיון דראפט</button>
+  <button type="button" role="menuitem" onclick="navMore(false);document.getElementById('settingsBtn').click()">הגדרות</button>
+  <button type="button" role="menuitem" onclick="navMore(false);document.getElementById('themeBtn').click()">מצב כהה או בהיר</button>
+</div>
 <header>
   <div class="hbar">
     <h1 id="pgTitle" class="pg-t"></h1><span id="pgSub" class="pg-sub"></span>
@@ -1603,7 +1611,7 @@ details.al-done .al{margin-top:8px}
 <script src="season.js?v=007a8691"></script>
 <script src="news.js?v=d6944d9a"></script>
 <script src="playoff.js?v=58c741de"></script>
-<script src="app.js?v=c79deff8"></script>
+<script src="app.js?v=6aa63ff9"></script>
 <script>
 "use strict";
 const B = window.BOARD;
@@ -2501,6 +2509,12 @@ function render(){
   tickTimer();
 }
 // the archive is gone from the rail (03.11.2026): any other tab, saved or from ?tab=, opens "my week" (SEASON_TABS: season.js)
+// the phone's bar: five screens, the alerts, and the rest behind "עוד" (28.12.2026)
+function navMore(on){
+  const o = on ?? !document.body.classList.contains("more");
+  document.body.classList.toggle("more", o); $("moreBtn").setAttribute("aria-expanded", o);
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") navMore(false); });
 function setTab(t){
   if (!SEASON_TABS.includes(t)) t = "week";
   S.tab = t; save();
