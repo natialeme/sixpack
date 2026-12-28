@@ -219,7 +219,9 @@ function startSeasonTimer(){
   if (SEA.timer) return;
   SEA.timer = setInterval(() => {
     if (!inSeason()) return;
-    const want = !document.hidden && SEASON_TABS.includes(S.tab) ? 120e3 : 300e3;
+    // a game of my week is on (mine or the opponent's, 28.12.2026): every minute, otherwise every two
+    const X = seasonState(), on = X && [X.me, X.op].some(t => t && [...t.st, ...t.bench].some(x => x && x.g.some(g => g.live)));
+    const want = !document.hidden && SEASON_TABS.includes(S.tab) ? (on ? 60e3 : 120e3) : 300e3;
     if (!SEA.at || Date.now() - SEA.at >= want - 5e3) fetchSeason();
   }, 30e3);
 }
@@ -249,7 +251,7 @@ function tipOf(team, date){ const d = TIP[date]; return (d && d.games.find(x => 
 async function loadTips(D){
   const today = todayUS();
   const dates = [...new Set(SEA.sch.games.filter(g => g.week === D.week).map(g => g.date))].filter(d => d >= today).sort();
-  await Promise.all(dates.map(d => loadDay(d, d === today ? 90e3 : 30 * 60e3)));
+  await Promise.all(dates.map(d => loadDay(d, d === today ? 50e3 : 30 * 60e3)));
 }
 // ESPN's injury report carries an expected return date that Sleeper doesn't have
 async function loadEspnInjuries(force){
@@ -506,7 +508,7 @@ function weekModel(D){
   const done = g => ASOF ? g.date < ASOF : (g.status === "complete" || g.date < today);
   const byTeam = {};
   games.forEach(g => [[g.home.team, g.away.team, true], [g.away.team, g.home.team, false]].forEach(([t, o, home]) =>
-    (byTeam[t] = byTeam[t] || []).push({date: g.date, opp: o, home, done: done(g), live: !ASOF && g.status === "in_game", today: g.date === today})));
+    (byTeam[t] = byTeam[t] || []).push({date: g.date, opp: o, home, done: done(g), live: !ASOF && !done(g) && (g.status === "in_game" || (tipOf(t, g.date) || {}).state === "in"), today: g.date === today})));     // ESPN's clock too (28.12.2026): Sleeper's schedule is read every 10 minutes
   Object.values(byTeam).forEach(a => a.sort((x, y) => x.date.localeCompare(y.date)));
   const st = {}, sl = {}, pj = {}, pjN = {};
   D.stats.forEach(r => { const s = r.stats || {}; if (!s.sp || (ASOF && r.date >= ASOF)) return; (st[r.player_id] = st[r.player_id] || {})[r.date] = fpS(s); (sl[r.player_id] = sl[r.player_id] || {})[r.date] = s; });
