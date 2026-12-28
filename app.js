@@ -1180,7 +1180,7 @@ async function cardLog(p, season){
       predictions.set(g, m);
       modelError += Math.abs(m - g.fp);
       baselineError += Math.abs(p.fpg - g.fp);
-      history.push(gameOf(g.fp, g.s.sp, g.s));
+      history.push(gameOf(g.fp, g.s.sp, g.s, g.date));
     }
     if (predictions.size) review = `<div class="cd-review"><b>דיוק בנקודות פנטזי</b><p>טעות ממוצעת במשחק · מודל לומד <strong>${f1(modelError / predictions.size)}</strong> · קדם־עונה <strong>${f1(baselineError / predictions.size)}</strong></p><small>שחזור על ${predictions.size} משחקים עד אתמול. לכל משחק חושבה תחזית לפי המשחקים שקדמו לו ובסיס התחזית שזמין היום.</small></div>`;
   }
@@ -1191,7 +1191,7 @@ async function cardLog(p, season){
   await Promise.all(nextG.map(g => loadDay(g.date, 30 * 60e3).catch(() => null)));
   if (request !== cardLogRequest || CARDH.pid !== p.id || !$("card").open) return;
   let nextFc = p.fpg || 0;
-  if (isCur) { const h = []; games.forEach(g => { if (g.date < today) h.push(gameOf(g.fp, g.s.sp, g.s)); }); nextFc = blendM(p.fpg, p.sd || 4, p.pl, h).m; }
+  if (isCur) { const h = []; games.forEach(g => { if (g.date < today) h.push(gameOf(g.fp, g.s.sp, g.s, g.date)); }); nextFc = blendM(p.fpg, p.sd || 4, p.pl, h).m; }
   const ilT = ms => new Date(ms).toLocaleTimeString("he-IL", {timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit"});
   const injN = injOf(p.id), outN = injN && isOut(injN);
   const nextRows = nextG.slice().reverse().map((g, k, a) => { const home = g.home.team === team, opp = home ? g.away.team : g.home.team, tp = tipOf(team, g.date), first = k === a.length - 1;

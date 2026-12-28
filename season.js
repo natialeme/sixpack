@@ -89,14 +89,21 @@ const MIN_HL = 5;     // recency half-life for minutes, in games (games must com
 const BLEND_LINE = ["pts", "reb", "ast", "stl", "blk", "to", "tpm"];   // the stats in board.js's projected line (pl)
 const lineFp = l => BLEND_LINE.reduce((a, k) => a + (l[k] || 0) * (SC[k] || 0), 0);
 // one played game for blendM: points, minutes and the stats in BLEND_LINE (s = Sleeper's stats, or a line array)
-const gameOf = (fp, sp, line) => Object.assign({fp, min: sp / 60}, ...BLEND_LINE.map((k, i) => ({[k]: Array.isArray(line) ? line[i] : line[k] || 0})));
+const gameOf = (fp, sp, line, date) => Object.assign({fp, min: sp / 60, date}, ...BLEND_LINE.map((k, i) => ({[k]: Array.isArray(line) ? line[i] : line[k] || 0})));
+// after a layoff of LAYOFF_DAYS or more, the minutes before it count LAYOFF_W of their weight (28.12.2026, as in week_report.py)
+const LAYOFF_DAYS = 14, LAYOFF_W = 0.25;
+function backFrom(games){
+  for (let i = games.length - 1; i > 0; i--) if (games[i].date && games[i - 1].date && (Date.parse(games[i].date) - Date.parse(games[i - 1].date)) / 864e5 >= LAYOFF_DAYS) return i;
+  return 0;
+}
 function blendM(fpg, sd, pl, games){
   let m, minutes = null;
   if (pl && pl.min) {
     const mins = games.reduce((a, g) => a + g.min, 0);
     // minutes weigh recent games more (half-life MIN_HL games, 11.12.2026): per-game MAE 5.330 -> 5.287 on 2025
-    const w = games.map((g, i) => 0.5 ** ((games.length - 1 - i) / MIN_HL)), ws = w.reduce((a, x) => a + x, 0);
-    minutes = (K_STAT.min * pl.min + games.reduce((a, g, i) => a + w[i] * g.min, 0)) / (K_STAT.min + ws);
+    const back = backFrom(games), kMin = K_STAT.min * (back ? LAYOFF_W : 1);
+    const w = games.map((g, i) => 0.5 ** ((games.length - 1 - i) / MIN_HL) * (i < back ? LAYOFF_W : 1)), ws = w.reduce((a, x) => a + x, 0);
+    minutes = (kMin * pl.min + games.reduce((a, g, i) => a + w[i] * g.min, 0)) / (kMin + ws);
     m = 0;
     for (const c of [...BLEND_LINE, "rest"]) {
       const pre = c === "rest" ? fpg - lineFp(pl) : pl[c] || 0;
@@ -335,7 +342,7 @@ async function loadHistory(D){
   return added > 0;
 }
 // his games in the weeks before `week`, for blendM (this week's come from the week model)
-const pastGames = (pid, week) => Object.entries(HIST.weeks || {}).filter(([w]) => +w < week).flatMap(([, wk]) => [...(wk[pid] || [])].sort((x, y) => x[0].localeCompare(y[0])).map(g => gameOf(g[1], g[3], g[4])));
+const pastGames = (pid, week) => Object.entries(HIST.weeks || {}).filter(([w]) => +w < week).flatMap(([, wk]) => [...(wk[pid] || [])].sort((x, y) => x[0].localeCompare(y[0])).map(g => gameOf(g[1], g[3], g[4], g[0])));
 function seasonLog(pid){
   if (!HIST.memo) {
     const by = {};
@@ -534,7 +541,7 @@ function pState(id, Wm, mp, week){
   const played = g.filter(x => x.done && x.fp != null);
   const left = g.filter(x => !x.done);
   const fpg = p.fpg || mean((Wm.pj[id] || []).map(x => x.fp)) || 1;
-  const games = [...pastGames(id, week), ...played.map(x => gameOf(x.fp, Wm.sl[id][x.date].sp, Wm.sl[id][x.date]))];
+  const games = [...pastGames(id, week), ...played.map(x => gameOf(x.fp, Wm.sl[id][x.date].sp, Wm.sl[id][x.date], x.date))];
   const {m, sd, minutes} = blendM(fpg, p.sd || Math.max(4, 0.3 * fpg), p.pl, games);
   const means = left.map(g => {
     const projection = (Wm.pj[id] || []).find(row => row.date === g.date && row.min > 0);
@@ -772,7 +779,7 @@ function marketProjection(p, Wm=marketWm){
   const form=formOf(p);
   if(form.market && form.market.wm===Wm) return form.market;
   const log=seasonLog(p.id), fpg=p.fpg || (log.length ? mean(log.map(g=>g[1])) : 1) || 1;
-  const model=blendM(fpg,p.sd || Math.max(4,0.3*fpg),p.pl,log.map(g=>gameOf(g[1],g[3],g[4])));
+  const model=blendM(fpg,p.sd || Math.max(4,0.3*fpg),p.pl,log.map(g=>gameOf(g[1],g[3],g[4],g[0])));
   const team=teamOf(p.id), q=Wm ? playQ(p.id,team,Wm) : 0.9;
   return form.market={...model,q,team,wm:Wm};
 }
